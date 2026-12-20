@@ -1,0 +1,34 @@
+# Build artifacts
+target/
+build/
+dist/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# Dependencies
+node_modules/
+
+# Logs and temp files
+*.log
+*.tmp
+
+# Environment
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Session docs
+SESSION-HANDOFF.md
+GAPS.md
+DAPR-TEST.md
