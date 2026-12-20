@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns="http://maven.apache.org/POM/4.0.0"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <artifactId>aggregator</artifactId>
+
+  <build>
+    <plugins>
+      <!-- Maven Compiler -->
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <source>${java.version}</source>
+          <target>${java.version}</target>
+        </configuration>
+        <groupId>org.apache.maven.plugins</groupId>
+        <version>3.13.0</version>
+      </plugin>
+
+      <!-- Avro code generation -->
+      <plugin>
+        <artifactId>avro-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <configuration>
+              <enableDecimalLogicalType>true</enableDecimalLogicalType>
+              <outputDirectory>${project.build.directory}/generated-sources/avro</outputDirectory>
+              <sourceDirectory>${project.basedir}/../schemas</sourceDirectory>
+              <stringType>String</stringType>
+            </configuration>
+            <goals>
+              <goal>schema</goal>
+            </goals>
+            <id>generate-avro-classes</id>
+            <phase>generate-sources</phase>
+          </execution>
+        </executions>
+        <groupId>org.apache.avro</groupId>
+        <version>${avro.version}</version>
+      </plugin>
+
+      <!-- Shade Plugin for Fat JAR -->
+      <plugin>
+        <artifactId>maven-shade-plugin</artifactId>
+        <executions>
+          <execution>
+            <configuration>
+              <artifactSet>
+                <excludes>
+                  <exclude>org.apache.flink:flink-streaming-java</exclude>
+                  <exclude>org.apache.flink:flink-clients</exclude>
+                  <exclude>org.apache.flink:flink-runtime</exclude>
+                  <exclude>org.apache.flink:flink-core</exclude>
+                  <exclude>org.apache.flink:flink-core-api</exclude>
+                  <exclude>org.apache.flink:flink-datastream-api</exclude>
+                  <exclude>org.apache.flink:flink-datastream</exclude>
+                  <exclude>org.apache.flink:flink-metrics-core</exclude>
+                  <exclude>org.apache.flink:flink-annotations</exclude>
+                  <exclude>org.apache.flink:flink-rpc-core</exclude>
+                  <exclude>org.apache.flink:flink-rpc-akka-loader</exclude>
+                  <exclude>org.apache.flink:flink-queryable-state-client-java</exclude>
+                  <exclude>org.apache.flink:flink-hadoop-fs</exclude>
+                  <exclude>org.apache.flink:flink-file-sink-common</exclude>
+                  <exclude>org.apache.flink:flink-connector-datagen</exclude>
+                  <exclude>org.apache.flink:flink-connector-base</exclude>
+                  <exclude>org.apache.flink:flink-shaded-force-shading</exclude>
+                  <exclude>com.google.code.findbugs:jsr305</exclude>
+                  <exclude>org.slf4j:*</exclude>
+                  <exclude>org.apache.logging.log4j:*</exclude>
+                </excludes>
+              </artifactSet>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+              <transformers>
+                <transformer
+                  implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <mainClass>io.github.peterzzshi.bridge.BridgeStreamProcessor</mainClass>
+                </transformer>
+                <transformer
+                  implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+              </transformers>
+            </configuration>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <phase>package</phase>
+          </execution>
+        </executions>
+        <groupId>org.apache.maven.plugins</groupId>
+        <version>3.6.2</version>
+      </plugin>
+
+      <!-- Surefire for Tests -->
+      <plugin>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <groupId>org.apache.maven.plugins</groupId>
+        <version>3.5.2</version>
+      </plugin>
+
+      <plugin>
+        <artifactId>dependency-check-maven</artifactId>
+        <configuration>
+          <failBuildOnCVSS>7</failBuildOnCVSS>
+        </configuration>
+        <executions>
+          <execution>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+        <groupId>org.owasp</groupId>
+        <version>11.1.1</version>
+      </plugin>
+
+    </plugins>
+
+  </build>
+  <dependencies>
+        <!-- Flink Core (provided by the Flink dist at runtime — must not be
+             bundled, or user-jar copies of Flink classes shadow the cluster's
+             and Java-serialized lambdas fail with ClassCastException) -->
+        <dependency>
+            <artifactId>flink-streaming-java</artifactId>
+          <groupId>org.apache.flink</groupId>
+            <scope>provided</scope>
+          <version>${flink.version}</version>
+        </dependency>
+
+        <!-- Flink Kafka Connector (native, avoids DAPR) — not in the dist, stays bundled -->
+        <dependency>
+          <artifactId>flink-connector-kafka</artifactId>
+            <groupId>org.apache.flink</groupId>
+          <version>5.0.0-2.2</version>
+        </dependency>
+
+        <!-- Flink Avro for Kafka sink serialization -->
+        <dependency>
+          <artifactId>flink-avro</artifactId>
+          <groupId>org.apache.flink</groupId>
+          <version>${flink.version}</version>
+        </dependency>
+
+        <!-- Avro -->
+        <dependency>
+            <artifactId>avro</artifactId>
+          <groupId>org.apache.avro</groupId>
+            <version>${avro.version}</version>
+        </dependency>
+
+        <!-- Logging -->
+        <dependency>
+          <artifactId>slf4j-api</artifactId>
+            <groupId>org.slf4j</groupId>
+            <version>${slf4j.version}</version>
+        </dependency>
+        <dependency>
+          <artifactId>log4j-slf4j2-impl</artifactId>
+            <groupId>org.apache.logging.log4j</groupId>
+          <scope>runtime</scope>
+            <version>${log4j.version}</version>
+        </dependency>
+        <dependency>
+          <artifactId>log4j-api</artifactId>
+            <groupId>org.apache.logging.log4j</groupId>
+          <scope>runtime</scope>
+            <version>${log4j.version}</version>
+        </dependency>
+        <dependency>
+            <artifactId>log4j-core</artifactId>
+          <groupId>org.apache.logging.log4j</groupId>
+            <scope>runtime</scope>
+          <version>${log4j.version}</version>
+        </dependency>
+
+        <!-- JSON processing -->
+        <dependency>
+          <artifactId>jackson-databind</artifactId>
+            <groupId>com.fasterxml.jackson.core</groupId>
+          <version>2.22.4</version>
+        </dependency>
+    <dependency>
+      <artifactId>jackson-core</artifactId>
+      <groupId>com.fasterxml.jackson.core</groupId>
+    </dependency>
+
+    <!-- CloudEvents SDK -->
+    <dependency>
+      <artifactId>cloudevents-core</artifactId>
+      <groupId>io.cloudevents</groupId>
+      <version>4.0.1</version>
+    </dependency>
+    <dependency>
+      <artifactId>cloudevents-json-jackson</artifactId>
+      <groupId>io.cloudevents</groupId>
+      <version>4.0.1</version>
+        </dependency>
+
+        <!-- Testing -->
+        <dependency>
+          <artifactId>junit-jupiter</artifactId>
+            <groupId>org.junit.jupiter</groupId>
+          <scope>test</scope>
+            <version>${junit.version}</version>
+        </dependency>
+        <dependency>
+            <artifactId>flink-test-utils</artifactId>
+          <exclusions>
+            <!-- Exclude ZooKeeper test utilities - not needed for our tests
+                 curator-test pulls in zookeeper:3.9.6 with CVE-2023-44981, CVE-2024-23944
+                 We don't use ZK in tests, so exclude the entire curator-test tree -->
+            <exclusion>
+              <artifactId>curator-test</artifactId>
+              <groupId>org.apache.curator</groupId>
+            </exclusion>
+          </exclusions>
+          <groupId>org.apache.flink</groupId>
+          <scope>test</scope>
+          <version>${flink.version}</version>
+        </dependency>
+        <dependency>
+          <artifactId>assertj-core</artifactId>
+            <groupId>org.assertj</groupId>
+          <scope>test</scope>
+            <version>${assertj.version}</version>
+        </dependency>
+    <dependency>
+      <artifactId>jqwik</artifactId>
+      <groupId>net.jqwik</groupId>
+            <scope>test</scope>
+      <version>${jqwik.version}</version>
+        </dependency>
+    </dependencies>
+  <dependencyManagement>
+    <dependencies>
+      <!-- Security: Override vulnerable transitive dependencies
+           Using dependencyManagement forces these versions across the entire
+           dependency tree, including transitive deps from Flink and Kafka -->
+
+      <!-- Jackson: Core JSON processing (transitive from flink-connector-kafka)
+           Fixes: CVE-2026-89407, CVE-2026-89425, CVE-2026-68498,
+                  CVE-2026-18401, CVE-2026-68494, WS-2026-0003
+           All are DoS/OOB read vulnerabilities in async parser -->
+      <dependency>
+        <artifactId>jackson-core</artifactId>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <version>2.22.3</version>
+      </dependency>
+      <dependency>
+        <artifactId>jackson-databind</artifactId>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <version>2.22.3</version>
+      </dependency>
+      <dependency>
+        <artifactId>jackson-annotations</artifactId>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <version>2.22</version>
+      </dependency>
+
+      <!-- Kafka compression codecs (transitive from kafka-clients)
+           Required for Kafka producer/consumer; cannot exclude -->
+
+      <!-- snappy-java: Fixes CVE-2026-90559 (OOB write in uncompress) -->
+      <dependency>
+        <artifactId>snappy-java</artifactId>
+        <groupId>org.xerial.snappy</groupId>
+        <version>1.1.10.9</version>
+      </dependency>
+
+      <!-- zstd-jni: Fixes CVE-2026-87795, CVE-2026-87823, CVE-2026-89046,
+                    CVE-2026-90560, CVE-2026-87825, CVE-2026-87877,
+                    CVE-2026-87824, CVE-2026-90852, CVE-2026-89045
+           All are OOB reads, use-after-free, and invalid input handling -->
+      <dependency>
+        <artifactId>zstd-jni</artifactId>
+        <groupId>com.github.luben</groupId>
+        <version>1.5.7-14</version>
+      </dependency>
+
+      <!-- lz4-java: Fixes CVE-2026-106451, CVE-2026-59949, CVE-2026-106453,
+                     CVE-2026-106452, CVE-2026-106450, CVE-2026-106449
+           Race condition in native lib loading, XXHash JNI validation,
+           untrusted header sizes causing heap exhaustion, SOE on empty blocks -->
+      <dependency>
+        <artifactId>lz4-java</artifactId>
+        <groupId>at.yawk.lz4</groupId>
+        <version>1.11.4</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+  <groupId>io.github.peterzzshi.bridge</groupId>
+
+  <modelVersion>4.0.0</modelVersion>
+
+  <name>Bridge Security Monitor - Flink Aggregator</name>
+
+  <packaging>jar</packaging>
+
+  <profiles>
+        <!-- Development profile: Includes Flink runtime for IntelliJ/standalone -->
+        <profile>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <dependencies>
+                <dependency>
+                  <artifactId>flink-clients</artifactId>
+                    <groupId>org.apache.flink</groupId>
+                    <version>${flink.version}</version>
+                </dependency>
+                <dependency>
+                    <artifactId>flink-connector-base</artifactId>
+                  <groupId>org.apache.flink</groupId>
+                    <version>${flink.version}</version>
+                </dependency>
+            </dependencies>
+          <id>dev</id>
+        </profile>
+
+        <!-- Production profile: Flink runtime provided by cluster -->
+        <profile>
+            <dependencies>
+                <!-- All Flink dependencies remain 'provided' -->
+            </dependencies>
+          <id>prod</id>
+        </profile>
+    </profiles>
+
+  <properties>
+    <assertj.version>3.27.7</assertj.version>
+    <avro.version>1.12.1</avro.version>
+    <flink.version>2.2.1</flink.version>
+    <java.version>21</java.version>
+    <jqwik.version>1.9.2</jqwik.version>
+    <junit.version>5.11.4</junit.version>
+
+    <kafka.version>4.2.0</kafka.version>
+    <log4j.version>2.26.1</log4j.version>
+    <maven.compiler.release>21</maven.compiler.release>
+    <maven.compiler.source>21</maven.compiler.source>
+    <maven.compiler.target>21</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <scala.binary.version>2.12</scala.binary.version>
+    <slf4j.version>2.0.16</slf4j.version>
+  </properties>
+
+  <version>1.0-SNAPSHOT</version>
+</project>
