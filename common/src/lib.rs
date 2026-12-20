@@ -321,7 +321,7 @@ mod tests {
             recipient: "0xrecipient".into(),
             token: "0xtoken".into(),
             token_symbol: None,
-            amount: Decimal::from(vec![1]),
+            amount: Decimal::new(vec![1]).expect("valid decimal bytes"),
             destination_chain: None,
             source_chain: None,
             message_hash: None,
@@ -347,7 +347,7 @@ mod tests {
             recipient: "0xrecipient".into(),
             wrapped_token: "0xwrapped".into(),
             wrapped_token_symbol: None,
-            amount: Decimal::from(vec![1]),
+            amount: Decimal::new(vec![1]).expect("valid decimal bytes"),
             source_chain: None,
             message_hash: None,
         }

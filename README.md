@@ -69,7 +69,6 @@ draining, and before a human watching dashboards would notice.
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — data flow, design decisions, alert semantics
-- [GAPS.md](GAPS.md) — accepted limitations and open defects
 - [AGENT.md](AGENT.md) — conventions and commands
 
 Each component directory has its own `README.md`.

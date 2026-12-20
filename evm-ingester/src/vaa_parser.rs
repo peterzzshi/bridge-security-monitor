@@ -56,7 +56,7 @@ pub fn parse_token_bridge_transfer(payload: &[u8]) -> Result<TokenBridgeTransfer
 
 fn u256_to_decimal(bytes: &[u8; 32]) -> Decimal {
     let big_int = BigInt::from_bytes_be(num_bigint::Sign::Plus, bytes);
-    Decimal::from(big_int.to_signed_bytes_be())
+    Decimal::new(big_int.to_signed_bytes_be()).unwrap()
 }
 
 /// Extract VAA bytes from Wormhole TokenBridge completeTransfer* calldata.

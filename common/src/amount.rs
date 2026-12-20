@@ -26,7 +26,7 @@ fn scale(amount: Decimal, digits: u32) -> Decimal {
     }
     let magnitude: Vec<u8> = amount.try_into().unwrap_or_else(|_| vec![0]);
     let scaled = BigInt::from_signed_bytes_be(&magnitude) * BigInt::from(10).pow(digits);
-    Decimal::from(scaled.to_signed_bytes_be())
+    Decimal::new(scaled.to_signed_bytes_be()).expect("valid decimal bytes")
 }
 
 /// Scales an amount carried in a Wormhole payload (VAA or `LogMessagePublished`) to 18 decimals.
@@ -48,7 +48,7 @@ mod tests {
     use super::*;
 
     fn dec(value: u128) -> Decimal {
-        Decimal::from(BigInt::from(value).to_signed_bytes_be())
+        Decimal::new(BigInt::from(value).to_signed_bytes_be()).expect("valid decimal bytes")
     }
 
     /// 100 tokens at 18 decimals — what every leg of a 100-token transfer must equal.

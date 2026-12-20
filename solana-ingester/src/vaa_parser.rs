@@ -54,7 +54,7 @@ pub fn parse_token_bridge_transfer(payload: &[u8]) -> Result<TokenBridgeTransfer
 
 fn u256_to_decimal(bytes: &[u8; 32]) -> Decimal {
     let big_int = BigInt::from_bytes_be(num_bigint::Sign::Plus, bytes);
-    Decimal::from(big_int.to_signed_bytes_be())
+    Decimal::new(big_int.to_signed_bytes_be()).expect("valid decimal bytes")
 }
 
 /// Fetch and parse Wormhole VAA account data from Solana RPC.
@@ -175,7 +175,7 @@ mod tests {
         let result = parse_token_bridge_transfer(&payload).unwrap();
         assert_eq!(
             result.amount,
-            Decimal::from(BigInt::from(100u8).to_signed_bytes_be()),
+            Decimal::new(BigInt::from(100u8).to_signed_bytes_be()).expect("valid decimal bytes"),
             "the transfer amount is read from bytes 1..33, ahead of the token fields"
         );
     }

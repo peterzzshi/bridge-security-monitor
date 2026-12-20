@@ -22,14 +22,14 @@ serde_json = "1"
 toml = "=0.8.23"
 
 # Avro encoding
-apache-avro = "0.22.0"
+apache-avro = "0.23.0"
 num-bigint = "0.5.1"
 
 # Hex encoding
 hex = "0.4"
 
 # Program-data log decoding
-base64 = "0.22"
+base64 = "0.23.1"
 
 # Logging
 tracing = "0.1"

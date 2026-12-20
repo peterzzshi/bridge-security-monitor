@@ -2,7 +2,7 @@ use crate::{
     BridgeSupplyEvent, BridgeTransferEvent, Event, BRIDGE_SUPPLY_SCHEMA, BRIDGE_TRANSFER_SCHEMA,
 };
 use anyhow::{Context, Result};
-use apache_avro::{to_avro_datum, to_value, types::Value, Schema};
+use apache_avro::{to_value, types::Value, Schema, Writer};
 
 #[derive(Debug, Clone, Copy)]
 #[repr(usize)]
@@ -61,13 +61,17 @@ impl AvroEncoder {
         if let Value::Record(ref mut fields) = value {
             if let Some((_, amount_value)) = fields.iter_mut().find(|(k, _)| k == "amount") {
                 if let Value::Bytes(bytes) = amount_value {
-                    *amount_value = Value::Decimal(apache_avro::Decimal::from(bytes.clone()));
+                    *amount_value = Value::Decimal(apache_avro::Decimal::new(bytes.clone()).unwrap());
                 }
             }
         }
 
-        to_avro_datum(schema, value)
-            .with_context(|| format!("failed to encode {name} to Avro datum"))
+        let mut writer = Writer::new(schema, Vec::new())
+            .context("failed to create Avro writer")?;
+        writer.append_value(value)
+            .with_context(|| format!("failed to encode {name} to Avro datum"))?;
+        writer.into_inner()
+            .with_context(|| format!("failed to finalize Avro writer"))
     }
 }
 
@@ -75,7 +79,7 @@ impl AvroEncoder {
 mod tests {
     use super::*;
     use crate::{SupplyOperation, TransferDirection};
-    use apache_avro::{from_avro_datum, Decimal};
+    use apache_avro::{Decimal, Reader};
 
     fn transfer_event(direction: TransferDirection) -> BridgeTransferEvent {
         BridgeTransferEvent {
@@ -96,7 +100,7 @@ mod tests {
             recipient: "0xrecipient".into(),
             token: "0xtoken".into(),
             token_symbol: Some("USDC".into()),
-            amount: Decimal::from(vec![0, 15, 66, 64]),
+            amount: Decimal::new(vec![0, 15, 66, 64]).expect("valid decimal bytes"),
             destination_chain: Some("solana:5eykt".into()),
             source_chain: None,
             message_hash: Some("0xhash".into()),
@@ -133,8 +137,11 @@ mod tests {
                 .encode(&Event::Transfer(transfer_event(direction)))
                 .expect("encode");
             let schema = encoder.schema(EventType::Transfer);
-            let record = from_avro_datum(schema, &mut &bytes[..], None)
-                .expect("decodable datum");
+            let reader = Reader::builder(&bytes[..])
+                .reader_schema(schema)
+                .build()
+                .expect("create reader");
+            let record = reader.into_iter().next().expect("read record").expect("decodable datum");
 
             let apache_avro::types::Value::Record(fields) = record else {
                 panic!("expected a record, got {record:?}");
@@ -162,10 +169,13 @@ mod tests {
         let bytes = encoder.encode(&event).expect("encode");
         let schema = encoder.schema(EventType::Transfer);
 
-        // Round-tripping through from_avro_datum is the check that matters: `encode` could produce
+        // Round-tripping through Reader is the check that matters: `encode` could produce
         // bytes no consumer can decode, and a field-level assertion would not catch it.
-        let record = from_avro_datum(schema, &mut &bytes[..], None)
-            .expect("decodable datum");
+        let reader = Reader::builder(&bytes[..])
+            .reader_schema(schema)
+            .build()
+            .expect("create reader");
+        let record = reader.into_iter().next().expect("read record").expect("decodable datum");
         let apache_avro::types::Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");
         };
@@ -206,15 +216,18 @@ mod tests {
             recipient: "0xrecipient".into(),
             wrapped_token: "0xwrapped".into(),
             wrapped_token_symbol: None,
-            amount: Decimal::from(vec![0, 15, 66, 64]),
+            amount: Decimal::new(vec![0, 15, 66, 64]).expect("valid decimal bytes"),
             source_chain: Some("eip155:1".into()),
             message_hash: None,
         });
 
         let bytes = encoder.encode(&event).expect("encode");
         let schema = encoder.schema(EventType::Supply);
-        let record = from_avro_datum(schema, &mut &bytes[..], None)
-            .expect("decodable datum");
+        let reader = Reader::builder(&bytes[..])
+            .reader_schema(schema)
+            .build()
+            .expect("create reader");
+        let record = reader.into_iter().next().expect("read record").expect("decodable datum");
 
         let apache_avro::types::Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");

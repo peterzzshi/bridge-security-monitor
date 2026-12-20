@@ -335,7 +335,7 @@ mod tests {
             recipient: "0xrecipient".to_string(),
             token: "0xtoken".to_string(),
             token_symbol: None,
-            amount: Decimal::from(vec![0, 15, 66, 64]),
+            amount: Decimal::new(vec![0, 15, 66, 64]).expect("valid decimal bytes"),
             destination_chain: Some("solana:5eykt".to_string()),
             source_chain: None,
             message_hash: None,

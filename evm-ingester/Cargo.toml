@@ -11,8 +11,8 @@ tokio = { version = "1.35", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 toml = "=0.8.23"
 anyhow = "1"
-apache-avro = "0.22.0"
-num-bigint = "0.4"
+apache-avro = "0.23.0"
+num-bigint = "0.5.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 futures-util = "0.3"

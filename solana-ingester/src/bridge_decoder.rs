@@ -12,7 +12,7 @@ use std::convert::TryInto;
 
 fn u64_to_decimal(value: u64) -> Decimal {
     let big_int = BigInt::from(value);
-    Decimal::from(big_int.to_signed_bytes_be())
+    Decimal::new(big_int.to_signed_bytes_be()).expect("valid decimal bytes")
 }
 
 // A TransferNative/TransferWrapped instruction body, with the discriminator already stripped:
@@ -386,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             amount,
-            Decimal::from(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be())
+            Decimal::new(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be()).expect("valid decimal bytes")
         );
     }
 

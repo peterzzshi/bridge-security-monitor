@@ -6,6 +6,7 @@ use dex_ingester_common::{
 use ethers::abi::{decode as abi_decode, ParamType, Token};
 use ethers::contract::{EthEvent, EthLogDecode};
 use ethers::prelude::*;
+use ethers::utils::keccak256;
 use num_bigint::BigInt;
 use std::str::FromStr;
 
@@ -40,7 +41,14 @@ fn u256_to_decimal(value: U256) -> Decimal {
     let mut bytes = [0u8; 32];
     value.to_big_endian(&mut bytes);
     let big_int = BigInt::from_bytes_be(num_bigint::Sign::Plus, &bytes);
-    Decimal::from(big_int.to_signed_bytes_be())
+    Decimal::new(big_int.to_signed_bytes_be())
+        .expect("U256 conversion to Decimal should always succeed")
+}
+
+/// Creates a zero Decimal value for placeholder amounts when the actual amount
+/// is not available in the event (e.g., LayerZero events that require calldata parsing)
+fn zero_decimal() -> Decimal {
+    Decimal::new(vec![0]).expect("zero byte vec should always be a valid Decimal")
 }
 
 // LogMessagePublished is emitted by the Wormhole core contract (0x98f3c9e6...) when any
@@ -175,7 +183,7 @@ pub fn decode(
     );
     match protocol {
         BridgeProtocol::Wormhole => {
-            if log.topics[0] == WormholeLogMessagePublished::signature() {
+            if log.topics[0] == H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")) {
                 let event =
                     <WormholeLogMessagePublished as EthLogDecode>::decode_log(&log.clone().into())
                         .context("failed to decode LogMessagePublished")?;
@@ -250,7 +258,7 @@ pub fn decode(
                         sequence_number: Some(event.sequence as i64),
                     },
                 )))
-            } else if log.topics[0] == WormholeTransferRedeemed::signature() {
+            } else if log.topics[0] == H256::from_slice(&keccak256("TransferRedeemed(uint16,bytes32,uint64)")) {
                 let event =
                     <WormholeTransferRedeemed as EthLogDecode>::decode_log(&log.clone().into())
                         .context("failed to decode WormholeTransferRedeemed")?;
@@ -324,7 +332,7 @@ pub fn decode(
             }
         }
         BridgeProtocol::LayerZero => {
-            if log.topics[0] == LayerZeroPacketSent::signature() {
+            if log.topics[0] == H256::from_slice(&keccak256("PacketSent(bytes,bytes,address)")) {
                 let event = <LayerZeroPacketSent as EthLogDecode>::decode_log(&log.clone().into())
                     .context("failed to decode LayerZeroPacketSent")?;
                 // encodedPayload layout (tightly packed, big-endian):
@@ -371,7 +379,7 @@ pub fn decode(
                         recipient: "".to_string(),
                         token: "".to_string(),
                         token_symbol: None,
-                        amount: Decimal::from(vec![0]),
+                        amount: zero_decimal(),
                         destination_chain: Some(format!("eip155:{}", dst_eid)),
                         source_chain: None,
                         message_hash,
@@ -408,7 +416,7 @@ pub fn decode(
                         recipient: format!("{:?}", event.receiver),
                         token: "".to_string(),
                         token_symbol: None,
-                        amount: Decimal::from(vec![0]),
+                        amount: zero_decimal(),
                         destination_chain: None,
                         source_chain: Some(format!("eip155:{}", event.src_eid)),
                         message_hash,
@@ -457,7 +465,7 @@ mod tests {
         Log {
             address: bridge_address(),
             topics: vec![
-                WormholeLogMessagePublished::signature(),
+                H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")),
                 H256::from(sender_topic),
             ],
             data: Bytes::from(abi_encode(&[
@@ -480,7 +488,7 @@ mod tests {
         Log {
             address: bridge_address(),
             topics: vec![
-                WormholeTransferRedeemed::signature(),
+                H256::from_slice(&keccak256("TransferRedeemed(uint16,bytes32,uint64)")),
                 H256::from(chain_topic),
                 H256::from(emitter),
                 H256::from(sequence_topic),
@@ -568,7 +576,7 @@ mod tests {
         assert_eq!(lock.amount, unlock.amount);
         assert_eq!(
             lock.amount,
-            Decimal::from(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be())
+            Decimal::new(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be()).expect("valid decimal bytes")
         );
     }
 
@@ -615,7 +623,7 @@ mod tests {
         let log = Log {
             address: bridge_address(),
             topics: vec![
-                WormholeLogMessagePublished::signature(),
+                H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")),
                 H256::from(other_sender),
             ],
             data: Bytes::from(abi_encode(&[
