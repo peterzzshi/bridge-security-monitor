@@ -75,7 +75,7 @@ impl RpcClient {
     pub async fn subscribe_logs(&self, program_id: Pubkey) -> Result<LogSubscription> {
         let filter = RpcTransactionLogsFilter::Mentions(vec![program_id.to_string()]);
         let config = RpcTransactionLogsConfig {
-            commitment: Some(CommitmentConfig::confirmed()),
+            commitment: Some(CommitmentConfig::finalized()),
         };
 
         let client = PubsubClient::new(&self.ws_url)
@@ -141,7 +141,7 @@ impl RpcClient {
         signature: Signature,
     ) -> Result<EncodedConfirmedTransactionWithStatusMeta> {
         let config = RpcTransactionConfig {
-            encoding: Some(UiTransactionEncoding::JsonParsed),
+            encoding: Some(UiTransactionEncoding::Base64),
             commitment: Some(self.commitment),
             max_supported_transaction_version: Some(1),
             min_context_slot: None,

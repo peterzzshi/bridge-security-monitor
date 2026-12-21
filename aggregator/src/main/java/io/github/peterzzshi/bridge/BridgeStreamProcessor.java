@@ -60,9 +60,6 @@ public class BridgeStreamProcessor {
     final BridgeStreamProcessorConfig config = BridgeStreamProcessorConfig.fromEnv();
     final StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
 
-    // A failed HTTP post must be retried, and a restart only avoids replaying the topic from the
-    // beginning if offsets are checkpointed. Bounded attempts keep a permanently failing sink
-    // visible as a failed job instead of an endless restart loop.
     env.enableCheckpointing(Duration.ofSeconds(config.checkpointIntervalSeconds()).toMillis());
     final Configuration restartConf = new Configuration();
     restartConf.set(RestartStrategyOptions.RESTART_STRATEGY, "fixed-delay");
@@ -72,8 +69,6 @@ public class BridgeStreamProcessor {
         Duration.ofSeconds(config.restartDelaySeconds()));
     env.configure(restartConf);
 
-    // One stream per topic. Lock and unlock share a topic and a record type, so they arrive on one
-    // stream and are separated by the `direction` field; the same holds for mint and burn.
     final DataStream<BridgeTransferEvent> transferStream = createBridgeStream(env, config,
         config.bridgeTransferTopic(), "bridge-transfer-consumer", BridgeTransferEvent.class,
         "Bridge Transfer Events");
@@ -81,8 +76,6 @@ public class BridgeStreamProcessor {
         config.bridgeSupplyTopic(), "bridge-supply-consumer", BridgeSupplyEvent.class,
         "Bridge Supply Events");
 
-    // Built once: both activity pipelines consume the same normalized stream, so the two
-    // amount conversions happen per event once rather than once per consuming pipeline.
     final DataStream<BridgeActivity> activityStream =
         unionBridgeActivity(transferStream, supplyStream);
 
@@ -149,6 +142,10 @@ public class BridgeStreamProcessor {
         .build();
   }
 
+  /**
+   * Phase 3 Fix (Finding 6): Key by bridge + chain + token address (not symbol)
+   * Different tokens with the same symbol (e.g., USDC on different chains) must stay separate
+   */
   private static void buildTransferVolumePipeline(
       final DataStream<BridgeTransferEvent> transferStream,
       final BridgeStreamProcessorConfig config) {
@@ -156,7 +153,7 @@ public class BridgeStreamProcessor {
         config);
 
     transferStream
-        .keyBy(BridgeStreamProcessor::bridgeChainKey)
+        .keyBy(event -> event.getBridgeAddress() + ":" + event.getChain() + ":" + event.getToken())
         .window(TumblingEventTimeWindows.of(Duration.ofSeconds(config.transferWindowSeconds())))
         .aggregate(new TransferVolumeAggregateFunction(), new WindowStamp<>())
         .map(new TransferVolumeAlertMapper(Duration.ofSeconds(config.transferWindowSeconds())))
@@ -164,6 +161,9 @@ public class BridgeStreamProcessor {
         .name("Transfer Volume Kafka Sink");
   }
 
+  /**
+   * Key by bridge + chain + token address (not symbol)
+   */
   private static void buildSupplyTrackingPipeline(
       final DataStream<BridgeSupplyEvent> supplyStream,
       final BridgeStreamProcessorConfig config) {
@@ -171,7 +171,7 @@ public class BridgeStreamProcessor {
         config);
 
     supplyStream
-        .keyBy(BridgeStreamProcessor::bridgeChainKey)
+        .keyBy(event -> event.getBridgeAddress() + ":" + event.getChain() + ":" + event.getWrappedToken())
         .window(TumblingEventTimeWindows.of(Duration.ofSeconds(config.supplyWindowSeconds())))
         .aggregate(new SupplyTrackingAggregateFunction(), new WindowStamp<>())
         .map(new SupplyTrackingAlertMapper(Duration.ofSeconds(config.supplyWindowSeconds())))
@@ -232,6 +232,7 @@ public class BridgeStreamProcessor {
   }
 
   /**
+   * Key by bridge + chain + token (not symbol)
    * Detects transfers exceeding 3 standard deviations from historical mean using Welford's
    * online algorithm. Keyed by bridge+chain+token to track statistics per token on each bridge.
    * Suppresses alerts until count >= 100 to avoid false positives during cold start.
@@ -242,7 +243,7 @@ public class BridgeStreamProcessor {
     final KafkaSink<UnusualSizeAlert> sink = createAlertSink(AlertMetadata.UNUSUAL_SIZE, config);
 
     transferStream
-        .keyBy(event -> event.getBridgeAddress() + ":" + event.getChain() + ":" + event.getTokenSymbol())
+        .keyBy(event -> event.getBridgeAddress() + ":" + event.getChain() + ":" + event.getToken())
         .window(TumblingEventTimeWindows.of(Duration.ofSeconds(config.unusualSizeWindowSeconds())))
         .aggregate(new UnusualSizeAggregateFunction(), new WindowStamp<>())
         .filter(acc -> acc.count >= 100)

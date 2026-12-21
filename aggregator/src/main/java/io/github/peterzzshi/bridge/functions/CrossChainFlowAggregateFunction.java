@@ -12,14 +12,19 @@ public class CrossChainFlowAggregateFunction implements
   @Serial
   private static final long serialVersionUID = 1L;
 
+  /**
+   * Calculate imbalance as abs(net) / total
+   * Where net = locks + mints - unlocks - burns
+   * Balanced flow (500 lock, 500 unlock) = net 0, ratio 0
+   * Imbalanced (700 lock, 300 unlock) = net 400, ratio 0.4
+   */
   private static double calculateImbalanceRatio(final BigInteger inflow, final BigInteger outflow) {
     final BigInteger total = inflow.add(outflow);
     if (total.equals(BigInteger.ZERO)) {
       return 0.0;
     }
-    // Rounded to 4dp for reporting; double carries that without loss, and going via BigDecimal
-    // would only compute precision that the double return type discards.
-    return Math.round(inflow.doubleValue() / total.doubleValue() * 10_000.0) / 10_000.0;
+    final BigInteger net = inflow.subtract(outflow).abs();
+    return Math.round(net.doubleValue() / total.doubleValue() * 10_000.0) / 10_000.0;
   }
 
   @Override

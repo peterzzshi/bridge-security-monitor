@@ -59,6 +59,34 @@ where
     pub fn inner(&self) -> &Arc<P> {
         &self.inner
     }
+
+    pub async fn get_block_number(&self) -> Result<U64> {
+        retry_with_backoff(
+            || async {
+                self.inner
+                    .get_block_number()
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{}", e))
+            },
+            &self.config,
+            "get_block_number",
+        )
+        .await
+    }
+
+    pub async fn get_logs(&self, filter: &Filter) -> Result<Vec<Log>> {
+        retry_with_backoff(
+            || async {
+                self.inner
+                    .get_logs(filter)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{}", e))
+            },
+            &self.config,
+            "get_logs",
+        )
+        .await
+    }
 }
 
 async fn retry_with_backoff<F, Fut, T>(

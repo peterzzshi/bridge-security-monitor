@@ -312,7 +312,7 @@ pub fn decode(
                         token_symbol: token_symbol.clone(),
                         amount,
                         destination_chain: None,
-                        source_chain: Some(format!("eip155:{}", event.emitter_chain_id)),
+                        source_chain: Some(format!("wormhole:{}", event.emitter_chain_id)),
                         // VAA identity: emitter_chain:emitter_address:sequence uniquely identifies a
                         // Wormhole message and enables cross-chain correlation when the Solana side
                         // also parses VAA data.
@@ -333,6 +333,7 @@ pub fn decode(
         }
         BridgeProtocol::LayerZero => {
             if log.topics[0] == H256::from_slice(&keccak256("PacketSent(bytes,bytes,address)")) {
+                // LayerZero packets have no asset movement; they should be filtered before financial pipelines
                 let event = <LayerZeroPacketSent as EthLogDecode>::decode_log(&log.clone().into())
                     .context("failed to decode LayerZeroPacketSent")?;
                 // encodedPayload layout (tightly packed, big-endian):

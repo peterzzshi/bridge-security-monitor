@@ -13,16 +13,18 @@ import java.math.BigInteger;
 /**
  * Computes alert severity from aggregated data. Thresholds are calibrated for demonstration
  * purposes and would need tuning based on actual bridge activity patterns.
+ *
+ * All thresholds are scaled to 18 decimals to match normalized amounts.
  */
 public final class AlertSeverity {
 
-  private static final BigInteger TRANSFER_CRITICAL = BigInteger.valueOf(1000000);
-  private static final BigInteger TRANSFER_HIGH = BigInteger.valueOf(100000);
-  private static final BigInteger TRANSFER_MEDIUM = BigInteger.valueOf(10000);
+  private static final BigInteger TRANSFER_CRITICAL = new BigInteger("1000000000000000000000000");
+  private static final BigInteger TRANSFER_HIGH = new BigInteger("100000000000000000000000");
+  private static final BigInteger TRANSFER_MEDIUM = new BigInteger("10000000000000000000000");
 
-  private static final BigInteger SUPPLY_CRITICAL = BigInteger.valueOf(500000);
-  private static final BigInteger SUPPLY_HIGH = BigInteger.valueOf(50000);
-  private static final BigInteger SUPPLY_MEDIUM = BigInteger.valueOf(5000);
+  private static final BigInteger SUPPLY_CRITICAL = new BigInteger("500000000000000000000000");
+  private static final BigInteger SUPPLY_HIGH = new BigInteger("50000000000000000000000");
+  private static final BigInteger SUPPLY_MEDIUM = new BigInteger("5000000000000000000000");
 
   private AlertSeverity() {
   }
@@ -43,8 +45,7 @@ public final class AlertSeverity {
 
   public static Severity compute(final SupplyTrackingAccumulator acc) {
     final BigInteger absNetMinted = acc.netMinted.abs();
-    // Burn-only with no mints is suspicious (drain attack)
-    if (acc.mintCount == 0 && acc.burnCount > 0) {
+    if (acc.mintCount == 0 && acc.burnCount > 0 && absNetMinted.compareTo(SUPPLY_CRITICAL) > 0) {
       return Severity.CRITICAL;
     }
     if (absNetMinted.compareTo(SUPPLY_CRITICAL) > 0) {
@@ -60,7 +61,6 @@ public final class AlertSeverity {
   }
 
   public static Severity compute(final CrossChainFlowAccumulator acc) {
-    // Imbalance ratio already computed by aggregate function
     if (acc.imbalanceRatio > 0.5) {
       return Severity.CRITICAL;
     }
