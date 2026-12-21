@@ -2,7 +2,7 @@ use crate::{
     BridgeSupplyEvent, BridgeTransferEvent, Event, BRIDGE_SUPPLY_SCHEMA, BRIDGE_TRANSFER_SCHEMA,
 };
 use anyhow::{Context, Result};
-use apache_avro::{to_value, types::Value, Schema, Writer};
+use apache_avro::{to_value, types::Value, writer::datum::GenericDatumWriter, Schema};
 
 #[derive(Debug, Clone, Copy)]
 #[repr(usize)]
@@ -61,17 +61,20 @@ impl AvroEncoder {
         if let Value::Record(ref mut fields) = value {
             if let Some((_, amount_value)) = fields.iter_mut().find(|(k, _)| k == "amount") {
                 if let Value::Bytes(bytes) = amount_value {
-                    *amount_value = Value::Decimal(apache_avro::Decimal::new(bytes.clone()).unwrap());
+                    *amount_value = Value::Decimal(apache_avro::Decimal::new(bytes.clone())?);
                 }
             }
         }
 
-        let mut writer = Writer::new(schema, Vec::new())
-            .context("failed to create Avro writer")?;
-        writer.append_value(value)
-            .with_context(|| format!("failed to encode {name} to Avro datum"))?;
-        writer.into_inner()
-            .with_context(|| format!("failed to finalize Avro writer"))
+        // Encode to raw datum bytes (no container format, no single-object header).
+        // The Java BinaryDecoder expects raw datum bytes, and the schema is known from
+        // the CloudEvent type routing, so no header is needed.
+        let writer = GenericDatumWriter::builder(schema)
+            .build()
+            .context("failed to create datum writer")?;
+        writer
+            .write_value_to_vec(value)
+            .with_context(|| format!("failed to encode {name} to Avro datum"))
     }
 }
 
@@ -79,7 +82,7 @@ impl AvroEncoder {
 mod tests {
     use super::*;
     use crate::{SupplyOperation, TransferDirection};
-    use apache_avro::{Decimal, Reader};
+    use apache_avro::{reader::datum::GenericDatumReader, Decimal};
 
     fn transfer_event(direction: TransferDirection) -> BridgeTransferEvent {
         BridgeTransferEvent {
@@ -137,13 +140,14 @@ mod tests {
                 .encode(&Event::Transfer(transfer_event(direction)))
                 .expect("encode");
             let schema = encoder.schema(EventType::Transfer);
-            let reader = Reader::builder(&bytes[..])
-                .reader_schema(schema)
+            let reader = GenericDatumReader::builder(schema)
                 .build()
                 .expect("create reader");
-            let record = reader.into_iter().next().expect("read record").expect("decodable datum");
+            let record = reader
+                .read_value(&mut &bytes[..])
+                .expect("decode datum");
 
-            let apache_avro::types::Value::Record(fields) = record else {
+            let Value::Record(fields) = record else {
                 panic!("expected a record, got {record:?}");
             };
             let direction_field = fields
@@ -153,7 +157,7 @@ mod tests {
                 .expect("direction field");
 
             match direction_field {
-                apache_avro::types::Value::Enum(_, symbol) => {
+                Value::Enum(_, symbol) => {
                     assert_eq!(symbol, direction.as_str());
                 }
                 other => panic!("expected direction to be an enum, got {other:?}"),
@@ -169,14 +173,15 @@ mod tests {
         let bytes = encoder.encode(&event).expect("encode");
         let schema = encoder.schema(EventType::Transfer);
 
-        // Round-tripping through Reader is the check that matters: `encode` could produce
+        // Round-tripping through GenericDatumReader is the check that matters: `encode` could produce
         // bytes no consumer can decode, and a field-level assertion would not catch it.
-        let reader = Reader::builder(&bytes[..])
-            .reader_schema(schema)
+        let reader = GenericDatumReader::builder(schema)
             .build()
             .expect("create reader");
-        let record = reader.into_iter().next().expect("read record").expect("decodable datum");
-        let apache_avro::types::Value::Record(fields) = record else {
+        let record = reader
+            .read_value(&mut &bytes[..])
+            .expect("decode datum");
+        let Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");
         };
         let field = |name: &str| {
@@ -191,7 +196,7 @@ mod tests {
         assert_eq!(field("logIndex"), 3.into());
         // protocol is an enum in the schema
         match field("protocol") {
-            apache_avro::types::Value::Enum(_, s) => assert_eq!(s, "wormhole"),
+            Value::Enum(_, s) => assert_eq!(s, "wormhole"),
             other => panic!("expected protocol to be an enum, got {:?}", other),
         }
     }
@@ -223,11 +228,12 @@ mod tests {
 
         let bytes = encoder.encode(&event).expect("encode");
         let schema = encoder.schema(EventType::Supply);
-        let reader = Reader::builder(&bytes[..])
-            .reader_schema(schema)
+        let reader = GenericDatumReader::builder(schema)
             .build()
             .expect("create reader");
-        let record = reader.into_iter().next().expect("read record").expect("decodable datum");
+        let record = reader
+            .read_value(&mut &bytes[..])
+            .expect("decode datum");
 
         let apache_avro::types::Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");
@@ -238,7 +244,7 @@ mod tests {
             .map(|(_, value)| value.clone())
             .expect("operation field")
         {
-            apache_avro::types::Value::Enum(_, symbol) => assert_eq!(symbol, "mint"),
+            Value::Enum(_, symbol) => assert_eq!(symbol, "mint"),
             other => panic!("expected operation to be an enum, got {other:?}"),
         }
     }
