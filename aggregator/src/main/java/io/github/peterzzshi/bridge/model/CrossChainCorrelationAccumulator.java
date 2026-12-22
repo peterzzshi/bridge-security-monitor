@@ -24,6 +24,7 @@ public class CrossChainCorrelationAccumulator implements WindowStamped {
   public long lockTimestamp;
   public long unlockTimestamp;
   public Set<CrossChainPattern> patterns = EnumSet.noneOf(CrossChainPattern.class);
+  public long windowStart;
   public long windowEnd;
 
   /**
@@ -43,8 +44,14 @@ public class CrossChainCorrelationAccumulator implements WindowStamped {
     copy.unlockAmount = this.unlockAmount;
     copy.lockTimestamp = this.lockTimestamp;
     copy.unlockTimestamp = this.unlockTimestamp;
+    copy.windowStart = this.windowStart;
     copy.windowEnd = this.windowEnd;
     return copy;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override

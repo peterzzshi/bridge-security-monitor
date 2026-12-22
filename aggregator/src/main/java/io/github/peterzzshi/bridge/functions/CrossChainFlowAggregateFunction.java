@@ -14,16 +14,18 @@ public class CrossChainFlowAggregateFunction implements
 
   /**
    * Calculate imbalance as abs(net) / total
-   * Where net = locks + mints - unlocks - burns
-   * Balanced flow (500 lock, 500 unlock) = net 0, ratio 0
-   * Imbalanced (700 lock, 300 unlock) = net 400, ratio 0.4
+   * Where net = locks - burns (source-side operations only)
+   * Balanced flow (500 lock, 500 burn) = net 0, ratio 0
+   * Imbalanced (700 lock, 300 burn) = net 400, ratio 0.4
+   * We only count source-side operations: locks leaving Ethereum, burns leaving Solana.
+   * Destination operations (unlocks, mints) are ignored to avoid double-counting.
    */
-  private static double calculateImbalanceRatio(final BigInteger inflow, final BigInteger outflow) {
-    final BigInteger total = inflow.add(outflow);
+  private static double calculateImbalanceRatio(final BigInteger locks, final BigInteger burns) {
+    final BigInteger total = locks.add(burns);
     if (total.equals(BigInteger.ZERO)) {
       return 0.0;
     }
-    final BigInteger net = inflow.subtract(outflow).abs();
+    final BigInteger net = locks.subtract(burns).abs();
     return Math.round(net.doubleValue() / total.doubleValue() * 10_000.0) / 10_000.0;
   }
 
@@ -42,9 +44,16 @@ public class CrossChainFlowAggregateFunction implements
       acc.protocol = activity.protocol();
     }
 
+    // Only count source-side operations for cross-chain flow
+    // LOCK = Ethereum source (inflow to bridge system)
+    // BURN = Solana source (outflow from bridge system)
+    // UNLOCK and MINT are destination operations and should not be counted
     switch (activity.kind()) {
-      case LOCK, MINT -> acc.totalInflow = acc.totalInflow.add(activity.amount());
-      case UNLOCK, BURN -> acc.totalOutflow = acc.totalOutflow.add(activity.amount());
+      case LOCK -> acc.totalInflow = acc.totalInflow.add(activity.amount());
+      case BURN -> acc.totalOutflow = acc.totalOutflow.add(activity.amount());
+      case UNLOCK, MINT -> {
+        // Destination operations are ignored to avoid double-counting
+      }
     }
 
     return acc;

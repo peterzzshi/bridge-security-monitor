@@ -7,6 +7,7 @@ public class ReentrancyAccumulator implements WindowStamped {
   public String chain;
   public int lockCount = 0;
   public int unlockCount = 0;
+  public long windowStart;
   public long windowEnd;
 
   public ReentrancyAccumulator() {
@@ -18,6 +19,11 @@ public class ReentrancyAccumulator implements WindowStamped {
     this.bridgeAddress = bridgeAddress;
     this.chain = chain;
     this.windowEnd = windowEnd;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override

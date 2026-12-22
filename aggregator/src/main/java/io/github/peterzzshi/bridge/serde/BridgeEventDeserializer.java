@@ -59,9 +59,25 @@ public class BridgeEventDeserializer<T extends SpecificRecord>
       if (cloudEvent.getData() == null) {
         throw new MalformedRecordException("CloudEvent carries no data payload");
       }
+
+      // Validate content type
+      final String contentType = cloudEvent.getDataContentType();
+      if (contentType == null || !contentType.equals("application/avro-binary")) {
+        throw new MalformedRecordException(
+            "Expected application/avro-binary, got: " + contentType);
+      }
+
       final byte[] avroPayload = cloudEvent.getData().toBytes();
       this.decoder = DecoderFactory.get().binaryDecoder(avroPayload, this.decoder);
-      return this.reader.read(null, this.decoder);
+      final T record = this.reader.read(null, this.decoder);
+
+      // Ensure exactly one complete datum was read - no trailing bytes
+      if (!this.decoder.isEnd()) {
+        throw new MalformedRecordException(
+            "Avro payload contains trailing bytes after complete datum");
+      }
+
+      return record;
     } catch (final MalformedRecordException | CloudEventRWException | AvroTypeException
                    | IOException e) {
       // Bad bytes are a per-record problem: dropping keeps the job running, and the counter

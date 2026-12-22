@@ -8,6 +8,7 @@ public class UnusualSizeAccumulator implements WindowStamped {
   public long count = 0;
   public double mean = 0.0;
   public double m2 = 0.0;
+  public long windowStart;
   public long windowEnd;
 
   public UnusualSizeAccumulator() {
@@ -19,6 +20,11 @@ public class UnusualSizeAccumulator implements WindowStamped {
     this.chain = chain;
     this.token = token;
     this.windowEnd = windowEnd;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override

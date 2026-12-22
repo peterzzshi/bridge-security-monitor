@@ -24,11 +24,13 @@ class CrossChainFlowAggregateFunctionTest {
       new CrossChainFlowAggregateFunction();
 
   static Stream<Arguments> imbalanceRatioScenarios() {
+    // Format: lockAmount, burnAmount, expectedRatio
+    // Ratio = abs(inflow - outflow) / (inflow + outflow)
     return Stream.of(
-        Arguments.of("700", "300", 0.7),
-        Arguments.of(null, null, 0.0),
-        Arguments.of("500", "500", 0.5),
-        Arguments.of("333", "667", 0.333)
+        Arguments.of("700", "300", 0.4),     // |700-300|/(700+300) = 400/1000 = 0.4
+        Arguments.of(null, null, 0.0),       // No activity = 0.0
+        Arguments.of("500", "500", 0.0),     // Balanced = 0.0
+        Arguments.of("333", "667", 0.334)    // |333-667|/(333+667) = 334/1000 = 0.334
     );
   }
 
@@ -64,8 +66,9 @@ class CrossChainFlowAggregateFunctionTest {
 
     this.function.add(unlock, acc);
 
+    // UNLOCK is a destination operation and is ignored
     assertThat(acc.totalInflow).isEqualTo(BigInteger.ZERO);
-    assertThat(acc.totalOutflow).isEqualTo(new BigInteger("200"));
+    assertThat(acc.totalOutflow).isEqualTo(BigInteger.ZERO);
   }
 
   @Test
@@ -75,7 +78,8 @@ class CrossChainFlowAggregateFunctionTest {
 
     this.function.add(mint, acc);
 
-    assertThat(acc.totalInflow).isEqualTo(new BigInteger("300"));
+    // MINT is a destination operation and is ignored
+    assertThat(acc.totalInflow).isEqualTo(BigInteger.ZERO);
     assertThat(acc.totalOutflow).isEqualTo(BigInteger.ZERO);
   }
 
@@ -109,7 +113,8 @@ class CrossChainFlowAggregateFunctionTest {
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.MINT, "200"), acc);
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.LOCK, "50"), acc);
 
-    assertThat(acc.totalInflow).isEqualTo(new BigInteger("350"));
+    // Only LOCKs count (source-side), MINTs are destination operations
+    assertThat(acc.totalInflow).isEqualTo(new BigInteger("150"));
   }
 
   @Test
@@ -119,7 +124,8 @@ class CrossChainFlowAggregateFunctionTest {
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.UNLOCK, "100"), acc);
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.BURN, "150"), acc);
 
-    assertThat(acc.totalOutflow).isEqualTo(new BigInteger("250"));
+    // Only BURNs count (source-side), UNLOCKs are destination operations
+    assertThat(acc.totalOutflow).isEqualTo(new BigInteger("150"));
   }
 
   @Test
@@ -131,8 +137,9 @@ class CrossChainFlowAggregateFunctionTest {
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.MINT, "500"), acc);
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.BURN, "200"), acc);
 
-    assertThat(acc.totalInflow).isEqualTo(new BigInteger("1500"));
-    assertThat(acc.totalOutflow).isEqualTo(new BigInteger("500"));
+    // Only source-side: LOCKs for inflow, BURNs for outflow
+    assertThat(acc.totalInflow).isEqualTo(new BigInteger("1000"));
+    assertThat(acc.totalOutflow).isEqualTo(new BigInteger("200"));
   }
 
   @Test
@@ -144,7 +151,8 @@ class CrossChainFlowAggregateFunctionTest {
 
     final CrossChainFlowAccumulator result = this.function.getResult(acc);
 
-    assertThat(result.netFlow).isEqualTo(new BigInteger("700"));
+    // Net flow: 1000 LOCK - 0 BURN = 1000 (UNLOCK is ignored)
+    assertThat(result.netFlow).isEqualTo(new BigInteger("1000"));
   }
 
   @Test
@@ -152,16 +160,17 @@ class CrossChainFlowAggregateFunctionTest {
     final CrossChainFlowAccumulator acc = this.function.createAccumulator();
 
     this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.LOCK, "500"), acc);
-    this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.UNLOCK, "800"), acc);
+    this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.BURN, "800"), acc);
 
     final CrossChainFlowAccumulator result = this.function.getResult(acc);
 
+    // Net flow: 500 LOCK - 800 BURN = -300
     assertThat(result.netFlow).isEqualTo(new BigInteger("-300"));
   }
 
   @ParameterizedTest
   @MethodSource("imbalanceRatioScenarios")
-  void getResultCalculatesImbalanceRatio(final String lockAmount, final String unlockAmount,
+  void getResultCalculatesImbalanceRatio(final String lockAmount, final String burnAmount,
       final double expectedRatio) {
     final CrossChainFlowAccumulator acc = this.function.createAccumulator();
 
@@ -169,9 +178,9 @@ class CrossChainFlowAggregateFunctionTest {
       this.function.add(CrossChainFlowAggregateFunctionTest.activity(EventKind.LOCK, lockAmount),
           acc);
     }
-    if (unlockAmount != null) {
+    if (burnAmount != null) {
       this.function.add(
-          CrossChainFlowAggregateFunctionTest.activity(EventKind.UNLOCK, unlockAmount), acc);
+          CrossChainFlowAggregateFunctionTest.activity(EventKind.BURN, burnAmount), acc);
     }
 
     final CrossChainFlowAccumulator result = this.function.getResult(acc);
@@ -192,8 +201,10 @@ class CrossChainFlowAggregateFunctionTest {
 
     final CrossChainFlowAccumulator merged = this.function.merge(a, b);
 
-    assertThat(merged.totalInflow).isEqualTo(new BigInteger("800"));
-    assertThat(merged.totalOutflow).isEqualTo(new BigInteger("300"));
+    // Only source-side: 500 LOCK (a) + 0 MINT (b, destination) = 500 inflow
+    // Only source-side: 0 UNLOCK (a, destination) + 100 BURN (b) = 100 outflow
+    assertThat(merged.totalInflow).isEqualTo(new BigInteger("500"));
+    assertThat(merged.totalOutflow).isEqualTo(new BigInteger("100"));
   }
 
   @Test
@@ -206,8 +217,10 @@ class CrossChainFlowAggregateFunctionTest {
 
     final CrossChainFlowAccumulator merged = this.function.merge(a, b);
 
-    assertThat(merged.netFlow).isEqualTo(new BigInteger("200"));
-    assertThat(merged.imbalanceRatio).isCloseTo(0.6, within(0.0001));
+    // Net flow: 600 LOCK - 0 BURN = 600 (UNLOCK is destination operation)
+    // Imbalance ratio: (600 - 0) / 600 = 1.0
+    assertThat(merged.netFlow).isEqualTo(new BigInteger("600"));
+    assertThat(merged.imbalanceRatio).isCloseTo(1.0, within(0.0001));
   }
 
   @Test

@@ -64,22 +64,18 @@ class AlertConsumer(
         clazz: Class<T>,
         toAlert: (T) -> Alert,
     ) {
-        try {
-            val cloudEvent = mapper.readValue(body, CloudEventWrapper::class.java)
-            val alert = toAlert(deserialize(cloudEvent, clazz))
-            when (val delivery = classifyDelivery(store.alertsAt(alert), alert)) {
-                is AlertDelivery.Fresh -> {
-                    store.storeAlert(delivery.alert)
-                    broadcaster.broadcast(delivery.alert)
-                    logger.info("Delivered ${describe(delivery.alert.identity)}")
-                }
-
-                is AlertDelivery.Replay -> {
-                    logger.info("Dropped replayed ${describe(delivery.alert.identity)}")
-                }
+        val cloudEvent = mapper.readValue(body, CloudEventWrapper::class.java)
+        val alert = toAlert(deserialize(cloudEvent, clazz))
+        when (val delivery = classifyDelivery(store.alertsAt(alert), alert)) {
+            is AlertDelivery.Fresh -> {
+                store.storeAlert(delivery.alert)
+                broadcaster.broadcast(delivery.alert)
+                logger.info("Delivered ${describe(delivery.alert.identity)}")
             }
-        } catch (e: Exception) {
-            logger.error("Failed to handle ${clazz.simpleName}", e)
+
+            is AlertDelivery.Replay -> {
+                logger.info("Dropped replayed ${describe(delivery.alert.identity)}")
+            }
         }
     }
 
@@ -91,12 +87,26 @@ class AlertConsumer(
         cloudEvent: CloudEventWrapper,
         clazz: Class<T>,
     ): T {
+        // Validate content type
+        if (cloudEvent.datacontenttype != "application/avro-binary") {
+            throw IllegalArgumentException(
+                "Expected application/avro-binary, got: ${cloudEvent.datacontenttype}"
+            )
+        }
+
         val base64Data =
             cloudEvent.dataBase64
                 ?: throw IllegalArgumentException("Missing data_base64 field")
         val bytes = Base64.getDecoder().decode(base64Data)
         val decoder = DecoderFactory.get().binaryDecoder(bytes, null)
         val reader = SpecificDatumReader(clazz)
-        return reader.read(null, decoder)
+        val record = reader.read(null, decoder)
+
+        // Ensure exactly one complete datum was read - no trailing bytes
+        if (!decoder.isEnd()) {
+            throw IllegalArgumentException("Avro payload contains trailing bytes after complete datum")
+        }
+
+        return record
     }
 }

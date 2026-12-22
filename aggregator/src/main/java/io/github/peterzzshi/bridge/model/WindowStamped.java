@@ -4,4 +4,6 @@ package io.github.peterzzshi.bridge.model;
 public interface WindowStamped {
 
   void setWindowEnd(long windowEnd);
+
+  void setWindowStart(long windowStart);
 }

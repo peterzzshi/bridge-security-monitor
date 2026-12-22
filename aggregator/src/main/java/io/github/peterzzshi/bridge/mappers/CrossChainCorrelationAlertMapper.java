@@ -24,8 +24,9 @@ public class CrossChainCorrelationAlertMapper
 
   @Override
   public CrossChainCorrelationAlert map(final CrossChainCorrelationAccumulator acc) {
+    // Use the actual window bounds captured by WindowStamp, not approximations
+    final Instant windowStart = Instant.ofEpochMilli(acc.windowStart);
     final Instant windowEnd = Instant.ofEpochMilli(acc.windowEnd);
-    final Instant windowStart = Instant.ofEpochMilli(acc.windowEnd - this.windowDurationMillis);
 
     final Long timeDelta = acc.hasLock && acc.hasUnlock
         ? acc.unlockTimestamp - acc.lockTimestamp

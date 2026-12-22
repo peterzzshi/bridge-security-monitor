@@ -32,9 +32,24 @@ impl EventProcessor {
     ) -> ProcessOutcome {
         let result = self.buffer.add(event, finalized_slot);
 
+        let mut published = 0;
+        let mut dead_lettered = 0;
+
         for confirmed in &result.confirmed {
-            info!(pool = %pool_name, event_type = confirmed.event_type(), "Published confirmed event");
-            self.publisher.publish(confirmed).await;
+            use crate::publisher::Outcome;
+            let outcome = self.publisher.publish(confirmed).await;
+            match outcome {
+                Outcome::Published => {
+                    info!(pool = %pool_name, event_type = confirmed.event_type(), "Published confirmed event");
+                    published += 1;
+                }
+                Outcome::DeadLettered => {
+                    dead_lettered += 1;
+                }
+                Outcome::Lost => {
+                    warn!(pool = %pool_name, event_id = %confirmed.meta().event_id, "Event lost after publish failure");
+                }
+            }
         }
 
         if !result.evicted.is_empty() {
@@ -44,15 +59,20 @@ impl EventProcessor {
                 "Finality buffer overflow, dead-lettering events"
             );
             for evicted in &result.evicted {
-                self.publisher
+                use crate::publisher::Outcome;
+                let outcome = self
+                    .publisher
                     .dead_letter(evicted, "finality buffer overflow")
                     .await;
+                if outcome == Outcome::DeadLettered {
+                    dead_lettered += 1;
+                }
             }
         }
 
         ProcessOutcome {
-            published: result.confirmed.len(),
-            dead_lettered: result.evicted.len(),
+            published,
+            dead_lettered,
         }
     }
 
@@ -76,23 +96,50 @@ impl EventProcessor {
             "Finality poll released events"
         );
 
+        let mut published = 0;
+        let mut dead_lettered = 0;
+
         for event in &released {
-            self.publisher.publish(event).await;
+            use crate::publisher::Outcome;
+            let outcome = self.publisher.publish(event).await;
+            match outcome {
+                Outcome::Published => published += 1,
+                Outcome::DeadLettered => dead_lettered += 1,
+                Outcome::Lost => {
+                    warn!(pool = %pool_name, event_id = %event.meta().event_id, "Event lost");
+                }
+            }
         }
 
         Ok(ProcessOutcome {
-            published: released.len(),
-            dead_lettered: 0,
+            published,
+            dead_lettered,
         })
     }
 
     /// Publishes everything still buffered, for shutdown.
-    pub async fn flush(&self, pool_name: &str) -> usize {
+    pub async fn flush(&self, pool_name: &str) -> ProcessOutcome {
         let pending = self.buffer.flush();
         info!(pool = %pool_name, pending = pending.len(), "Flushing pending events");
+
+        let mut published = 0;
+        let mut dead_lettered = 0;
+
         for event in &pending {
-            self.publisher.publish(event).await;
+            use crate::publisher::Outcome;
+            let outcome = self.publisher.publish(event).await;
+            match outcome {
+                Outcome::Published => published += 1,
+                Outcome::DeadLettered => dead_lettered += 1,
+                Outcome::Lost => {
+                    warn!(pool = %pool_name, event_id = %event.meta().event_id, "Event lost during flush");
+                }
+            }
         }
-        pending.len()
+
+        ProcessOutcome {
+            published,
+            dead_lettered,
+        }
     }
 }

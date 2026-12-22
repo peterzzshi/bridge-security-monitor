@@ -251,7 +251,7 @@ async fn main() -> Result<()> {
     }
 
     let published = event_processor.flush("shutdown").await;
-    info!(published, "Flushed pending events");
+    info!(published = ?published, "Flushed pending events");
 
     info!("Solana ingester stopped");
     Ok(())
@@ -267,7 +267,6 @@ fn build_bridge_runner(
         bridge.chain.clone(),
         "Solana".to_string(),
         bridge.program_id.to_string(),
-        bridge.protocol,
         rpc_client.clone(),
         Arc::new(config.tokens.clone()),
     );

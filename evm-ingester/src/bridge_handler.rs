@@ -46,7 +46,11 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
         }
     }
 
-    pub async fn process_log(&self, log: Log, expected_block_hash: Option<H256>) -> Result<DecodeOutcome> {
+    pub async fn process_log(
+        &self,
+        log: Log,
+        expected_block_hash: Option<H256>,
+    ) -> Result<DecodeOutcome> {
         let block_number = log.block_number.context("log missing block number")?;
         let log_block_hash = log.block_hash.context("log missing block hash")?;
 
@@ -61,7 +65,9 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             }
         }
 
-        let block_timestamp = self.fetch_block_timestamp_by_hash(log_block_hash, block_number).await?;
+        let block_timestamp = self
+            .fetch_block_timestamp_by_hash(log_block_hash, block_number)
+            .await?;
 
         let transaction_hash = log
             .transaction_hash
@@ -102,7 +108,11 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             })
     }
 
-    async fn fetch_block_timestamp_by_hash(&self, block_hash: H256, block_number: U64) -> Result<i64> {
+    async fn fetch_block_timestamp_by_hash(
+        &self,
+        block_hash: H256,
+        block_number: U64,
+    ) -> Result<i64> {
         {
             let mut cache = self.block_timestamps.write().await;
             if let Some(&timestamp) = cache.get(&block_hash) {
@@ -126,7 +136,26 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             );
         }
 
-        let timestamp = block.timestamp.as_u64() as i64;
+        let timestamp_u64 = block.timestamp.as_u64();
+
+        // Reject zero and timestamps that would overflow when converted to milliseconds
+        // Long.MAX_VALUE / 1000 = 9223372036854775 seconds (approximately year 292278994)
+        const MAX_SAFE_SECONDS: u64 = 9_223_372_036_854_775;
+
+        if timestamp_u64 == 0 {
+            anyhow::bail!("block {} has zero timestamp", block_number);
+        }
+
+        if timestamp_u64 > MAX_SAFE_SECONDS {
+            anyhow::bail!(
+                "block {} timestamp {} exceeds maximum safe value {}",
+                block_number,
+                timestamp_u64,
+                MAX_SAFE_SECONDS
+            );
+        }
+
+        let timestamp = timestamp_u64 as i64;
 
         {
             let mut cache = self.block_timestamps.write().await;
@@ -153,9 +182,13 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             .map(|p| p.to_string())
             .unwrap_or_else(|| "0".to_string());
 
+        // Find the LAST ERC20 Transfer event in the receipt, which is typically the bridge's
+        // actual token transfer. Earlier transfers may be unrelated (e.g., DEX swaps before bridging).
+        // This is a heuristic; ideally we'd validate the transfer is from/to the bridge contract.
         let token_address = receipt
             .logs
             .iter()
+            .rev() // Search from end to prioritize bridge's transfer
             .find(|log| log.topics.first() == Some(&ERC20_TRANSFER_TOPIC))
             .map(|log| log.address);
 

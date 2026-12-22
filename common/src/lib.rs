@@ -186,8 +186,8 @@ pub enum Event {
 /// not decide which to log, count, or alert on.
 #[derive(Debug, Clone)]
 pub enum DecodeOutcome {
-    /// A reportable event.
-    Decoded(Event),
+    /// A reportable event. Boxed to reduce enum size.
+    Decoded(Box<Event>),
     /// Not a message this ingester reports: another Wormhole application's message, a
     /// non-transfer payload, an unrelated discriminator. Expected, not a defect.
     NotReported,
@@ -200,7 +200,7 @@ impl DecodeOutcome {
     /// The event, when there is one.
     pub fn event(self) -> Option<Event> {
         match self {
-            Self::Decoded(event) => Some(event),
+            Self::Decoded(event) => Some(*event),
             Self::NotReported | Self::DataLost(_) => None,
         }
     }

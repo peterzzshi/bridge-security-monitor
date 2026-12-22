@@ -10,6 +10,28 @@ use ethers::utils::keccak256;
 use num_bigint::BigInt;
 use std::str::FromStr;
 
+pub struct DecodeParams<'a> {
+    pub log: &'a Log,
+    pub protocol: BridgeProtocol,
+    pub bridge_address: String,
+    pub transaction_input: Option<&'a Bytes>,
+}
+
+pub struct EventMetadata {
+    pub event_id: String,
+    pub block_number: i64,
+    pub block_timestamp: i64,
+    pub transaction_hash: H256,
+    pub log_index: i32,
+    pub event_timestamp: i64,
+    pub gas_used: i64,
+    pub gas_price: String,
+    pub chain: String,
+    pub chain_name: String,
+    pub token: String,
+    pub token_symbol: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BridgeProtocol {
     Wormhole,
@@ -123,11 +145,11 @@ fn decode_packet_verified(log: &Log) -> Result<PacketVerifiedDecoded> {
         ParamType::FixedBytes(32),
     ];
     let tokens = abi_decode(&types, &log.data).context("abi decode PacketVerified")?;
-    let origin = match tokens.get(0) {
+    let origin = match tokens.first() {
         Some(Token::Tuple(t)) => t.clone(),
         _ => bail!("missing origin tuple"),
     };
-    let src_eid = match origin.get(0) {
+    let src_eid = match origin.first() {
         Some(Token::Uint(v)) => v.low_u32(),
         _ => bail!("missing srcEid"),
     };
@@ -155,44 +177,33 @@ fn wormhole_emitter(address: Address, chain: u16) -> (u16, String) {
     (chain, hex::encode(emitter))
 }
 
-pub fn decode(
-    log: &Log,
-    protocol: BridgeProtocol,
-    chain: String,
-    chain_name: String,
-    bridge_address: String,
-    event_id: String,
-    block_number: i64,
-    block_timestamp: i64,
-    transaction_hash: H256,
-    log_index: i32,
-    event_timestamp: i64,
-    gas_used: i64,
-    gas_price: String,
-    token: String,
-    token_symbol: Option<String>,
-    transaction_input: Option<&ethers::types::Bytes>,
-) -> Result<DecodeOutcome> {
+pub fn decode(params: DecodeParams, metadata: &EventMetadata) -> Result<DecodeOutcome> {
     tracing::info!(
-        protocol = protocol.as_str(),
-        block = block_number,
-        tx = %transaction_hash,
-        topics = ?log.topics,
-        data = ?log.data,
+        protocol = params.protocol.as_str(),
+        block = metadata.block_number,
+        tx = %metadata.transaction_hash,
+        topics = ?params.log.topics,
+        data = ?params.log.data,
         "raw EVM log"
     );
-    match protocol {
+    match params.protocol {
         BridgeProtocol::Wormhole => {
-            if log.topics[0] == H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")) {
-                let event =
-                    <WormholeLogMessagePublished as EthLogDecode>::decode_log(&log.clone().into())
-                        .context("failed to decode LogMessagePublished")?;
+            if params.log.topics[0]
+                == H256::from_slice(&keccak256(
+                    "LogMessagePublished(address,uint64,uint32,bytes,uint8)",
+                ))
+            {
+                let event = <WormholeLogMessagePublished as EthLogDecode>::decode_log(
+                    &params.log.clone().into(),
+                )
+                .context("failed to decode LogMessagePublished")?;
 
                 // The core contract publishes for every Wormhole application. Only messages from
                 // this bridge's token contract are token transfers; `sender` is indexed, so the
                 // emitting contract is topics[1] and can be checked before decoding the payload.
-                let token_bridge = H160::from_str(&bridge_address)
-                    .with_context(|| format!("invalid bridge address: {bridge_address}"))?;
+                let token_bridge = H160::from_str(&params.bridge_address).with_context(|| {
+                    format!("invalid bridge address: {}", params.bridge_address)
+                })?;
                 if event.sender != token_bridge {
                     // The core contract publishes for every Wormhole application. A message from
                     // a different application is routine, not a decode failure.
@@ -232,43 +243,46 @@ pub fn decode(
                 let emitter = wormhole_emitter(token_bridge, 2); // Ethereum mainnet is chain 2
                 let message_hash = format!("{}:{}:{}", emitter.0, emitter.1, event.sequence);
 
-                Ok(DecodeOutcome::Decoded(Event::Transfer(
+                Ok(DecodeOutcome::Decoded(Box::new(Event::Transfer(
                     BridgeTransferEvent {
-                        event_id,
-                        block_number,
-                        block_timestamp,
-                        transaction_hash: format!("{:?}", transaction_hash),
-                        log_index,
-                        chain,
-                        chain_name,
-                        bridge_address,
-                        protocol: protocol.as_str().to_string(),
+                        event_id: metadata.event_id.clone(),
+                        block_number: metadata.block_number,
+                        block_timestamp: metadata.block_timestamp,
+                        transaction_hash: format!("{:?}", metadata.transaction_hash),
+                        log_index: metadata.log_index,
+                        chain: metadata.chain.clone(),
+                        chain_name: metadata.chain_name.clone(),
+                        bridge_address: params.bridge_address.clone(),
+                        protocol: params.protocol.as_str().to_string(),
                         direction: TransferDirection::Lock,
-                        gas_used,
-                        gas_price: gas_price.clone(),
-                        event_timestamp,
+                        gas_used: metadata.gas_used,
+                        gas_price: metadata.gas_price.clone(),
+                        event_timestamp: metadata.event_timestamp,
                         sender: format!("{:?}", event.sender),
                         recipient: format!("0x{}", hex::encode(recipient)),
-                        token: token.clone(),
-                        token_symbol: token_symbol.clone(),
+                        token: metadata.token.clone(),
+                        token_symbol: metadata.token_symbol.clone(),
                         amount: normalized_amount,
                         destination_chain: Some(format!("wormhole:{}", target_chain)),
                         source_chain: None,
                         message_hash: Some(message_hash),
                         sequence_number: Some(event.sequence as i64),
                     },
-                )))
-            } else if log.topics[0] == H256::from_slice(&keccak256("TransferRedeemed(uint16,bytes32,uint64)")) {
-                let event =
-                    <WormholeTransferRedeemed as EthLogDecode>::decode_log(&log.clone().into())
-                        .context("failed to decode WormholeTransferRedeemed")?;
+                ))))
+            } else if params.log.topics[0]
+                == H256::from_slice(&keccak256("TransferRedeemed(uint16,bytes32,uint64)"))
+            {
+                let event = <WormholeTransferRedeemed as EthLogDecode>::decode_log(
+                    &params.log.clone().into(),
+                )
+                .context("failed to decode WormholeTransferRedeemed")?;
 
                 // The redeem event carries no amount; it is only in the VAA submitted with the
                 // call. Without it there is no amount to report, and a placeholder zero would
                 // read downstream as a lock/unlock pair whose amounts differ by the whole
                 // transfer — so the event is dropped rather than fabricated. Every branch below
                 // is lost data, not an unrelated log.
-                let Some(input) = transaction_input else {
+                let Some(input) = params.transaction_input else {
                     return Ok(DecodeOutcome::DataLost(
                         "no transaction input available for VAA parsing".to_string(),
                     ));
@@ -291,25 +305,25 @@ pub fn decode(
                 };
                 let amount = wormhole_payload_amount(transfer.amount);
 
-                Ok(DecodeOutcome::Decoded(Event::Transfer(
+                Ok(DecodeOutcome::Decoded(Box::new(Event::Transfer(
                     BridgeTransferEvent {
-                        event_id,
-                        block_number,
-                        block_timestamp,
-                        transaction_hash: format!("{:?}", transaction_hash),
-                        log_index,
-                        chain,
-                        chain_name,
-                        bridge_address,
-                        protocol: protocol.as_str().to_string(),
+                        event_id: metadata.event_id.clone(),
+                        block_number: metadata.block_number,
+                        block_timestamp: metadata.block_timestamp,
+                        transaction_hash: format!("{:?}", metadata.transaction_hash),
+                        log_index: metadata.log_index,
+                        chain: metadata.chain.clone(),
+                        chain_name: metadata.chain_name.clone(),
+                        bridge_address: params.bridge_address.clone(),
+                        protocol: params.protocol.as_str().to_string(),
                         direction: TransferDirection::Unlock,
-                        gas_used,
-                        gas_price: gas_price.clone(),
-                        event_timestamp,
+                        gas_used: metadata.gas_used,
+                        gas_price: metadata.gas_price.clone(),
+                        event_timestamp: metadata.event_timestamp,
                         sender: format!("0x{}", hex::encode(event.emitter_address)),
                         recipient: "".to_string(),
-                        token: token.clone(),
-                        token_symbol: token_symbol.clone(),
+                        token: metadata.token.clone(),
+                        token_symbol: metadata.token_symbol.clone(),
                         amount,
                         destination_chain: None,
                         source_chain: Some(format!("wormhole:{}", event.emitter_chain_id)),
@@ -324,7 +338,7 @@ pub fn decode(
                         )),
                         sequence_number: Some(event.sequence as i64),
                     },
-                )))
+                ))))
             } else {
                 // The subscription filters by address, so this contract emits this signature
                 // for a purpose this decoder does not model. Not a failure.
@@ -332,10 +346,13 @@ pub fn decode(
             }
         }
         BridgeProtocol::LayerZero => {
-            if log.topics[0] == H256::from_slice(&keccak256("PacketSent(bytes,bytes,address)")) {
+            if params.log.topics[0]
+                == H256::from_slice(&keccak256("PacketSent(bytes,bytes,address)"))
+            {
                 // LayerZero packets have no asset movement; they should be filtered before financial pipelines
-                let event = <LayerZeroPacketSent as EthLogDecode>::decode_log(&log.clone().into())
-                    .context("failed to decode LayerZeroPacketSent")?;
+                let event =
+                    <LayerZeroPacketSent as EthLogDecode>::decode_log(&params.log.clone().into())
+                        .context("failed to decode LayerZeroPacketSent")?;
                 // encodedPayload layout (tightly packed, big-endian):
                 // [0]     version  uint8
                 // [1..9]  nonce    uint64
@@ -361,21 +378,21 @@ pub fn decode(
                     None
                 };
 
-                Ok(DecodeOutcome::Decoded(Event::Transfer(
+                Ok(DecodeOutcome::Decoded(Box::new(Event::Transfer(
                     BridgeTransferEvent {
-                        event_id,
-                        block_number,
-                        block_timestamp,
-                        transaction_hash: format!("{:?}", transaction_hash),
-                        log_index,
-                        chain,
-                        chain_name,
-                        bridge_address,
-                        protocol: protocol.as_str().to_string(),
+                        event_id: metadata.event_id.clone(),
+                        block_number: metadata.block_number,
+                        block_timestamp: metadata.block_timestamp,
+                        transaction_hash: format!("{:?}", metadata.transaction_hash),
+                        log_index: metadata.log_index,
+                        chain: metadata.chain.clone(),
+                        chain_name: metadata.chain_name.clone(),
+                        bridge_address: params.bridge_address.clone(),
+                        protocol: params.protocol.as_str().to_string(),
                         direction: TransferDirection::Lock,
-                        gas_used,
-                        gas_price: gas_price.clone(),
-                        event_timestamp,
+                        gas_used: metadata.gas_used,
+                        gas_price: metadata.gas_price.clone(),
+                        event_timestamp: metadata.event_timestamp,
                         sender: "".to_string(),
                         recipient: "".to_string(),
                         token: "".to_string(),
@@ -386,9 +403,9 @@ pub fn decode(
                         message_hash,
                         sequence_number: Some(nonce as i64),
                     },
-                )))
-            } else if log.topics[0] == packet_verified_topic0() {
-                let event = decode_packet_verified(log)
+                ))))
+            } else if params.log.topics[0] == packet_verified_topic0() {
+                let event = decode_packet_verified(params.log)
                     .context("failed to decode LayerZeroPacketVerified")?;
 
                 // Use same canonical hash: srcEid:nonce
@@ -398,21 +415,21 @@ pub fn decode(
                     None
                 };
 
-                Ok(DecodeOutcome::Decoded(Event::Transfer(
+                Ok(DecodeOutcome::Decoded(Box::new(Event::Transfer(
                     BridgeTransferEvent {
-                        event_id,
-                        block_number,
-                        block_timestamp,
-                        transaction_hash: format!("{:?}", transaction_hash),
-                        log_index,
-                        chain,
-                        chain_name,
-                        bridge_address,
-                        protocol: protocol.as_str().to_string(),
+                        event_id: metadata.event_id.clone(),
+                        block_number: metadata.block_number,
+                        block_timestamp: metadata.block_timestamp,
+                        transaction_hash: format!("{:?}", metadata.transaction_hash),
+                        log_index: metadata.log_index,
+                        chain: metadata.chain.clone(),
+                        chain_name: metadata.chain_name.clone(),
+                        bridge_address: params.bridge_address.clone(),
+                        protocol: params.protocol.as_str().to_string(),
                         direction: TransferDirection::Unlock,
-                        gas_used,
-                        gas_price: gas_price.clone(),
-                        event_timestamp,
+                        gas_used: metadata.gas_used,
+                        gas_price: metadata.gas_price.clone(),
+                        event_timestamp: metadata.event_timestamp,
                         sender: "".to_string(),
                         recipient: format!("{:?}", event.receiver),
                         token: "".to_string(),
@@ -423,7 +440,7 @@ pub fn decode(
                         message_hash,
                         sequence_number: Some(event.nonce as i64),
                     },
-                )))
+                ))))
             } else {
                 Ok(DecodeOutcome::NotReported)
             }
@@ -466,7 +483,9 @@ mod tests {
         Log {
             address: bridge_address(),
             topics: vec![
-                H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")),
+                H256::from_slice(&keccak256(
+                    "LogMessagePublished(address,uint64,uint32,bytes,uint8)",
+                )),
                 H256::from(sender_topic),
             ],
             data: Bytes::from(abi_encode(&[
@@ -511,7 +530,13 @@ mod tests {
 
     fn decode_transfer(outcome: DecodeOutcome) -> BridgeTransferEvent {
         match outcome {
-            DecodeOutcome::Decoded(Event::Transfer(transfer)) => transfer,
+            DecodeOutcome::Decoded(boxed) => {
+                if let Event::Transfer(transfer) = *boxed {
+                    transfer
+                } else {
+                    panic!("expected a transfer event")
+                }
+            }
             other => panic!("expected a decoded transfer, got {other:?}"),
         }
     }
@@ -521,24 +546,29 @@ mod tests {
     /// Before the payload-scale fix this produced 1e20 on the lock and 1e8 on the unlock.
     #[test]
     fn lock_and_unlock_of_one_weth_transfer_agree_on_hash_and_amount() {
+        let lock_log = lock_log(SEQUENCE, transfer_payload(WETH_EIGHT_DECIMALS, 1));
         let lock = decode_transfer(
             decode(
-                &lock_log(SEQUENCE, transfer_payload(WETH_EIGHT_DECIMALS, 1)),
-                BridgeProtocol::Wormhole,
-                "eip155:1".to_string(),
-                "Ethereum".to_string(),
-                format!("0x{TOKEN_BRIDGE}"),
-                "lock".to_string(),
-                1,
-                1,
-                H256::zero(),
-                0,
-                1,
-                0,
-                "0".to_string(),
-                "0xtoken".to_string(),
-                Some("WETH".to_string()),
-                None,
+                DecodeParams {
+                    log: &lock_log,
+                    protocol: BridgeProtocol::Wormhole,
+                    bridge_address: format!("0x{TOKEN_BRIDGE}"),
+                    transaction_input: None,
+                },
+                &EventMetadata {
+                    event_id: "lock".to_string(),
+                    block_number: 1,
+                    block_timestamp: 1,
+                    transaction_hash: H256::zero(),
+                    log_index: 0,
+                    event_timestamp: 1,
+                    gas_used: 0,
+                    gas_price: "0".to_string(),
+                    chain: "eip155:1".to_string(),
+                    chain_name: "Ethereum".to_string(),
+                    token: "0xtoken".to_string(),
+                    token_symbol: Some("WETH".to_string()),
+                },
             )
             .expect("lock decodes"),
         );
@@ -549,24 +579,29 @@ mod tests {
             .expect("emitter hex")
             .try_into()
             .expect("32 bytes");
+        let unlock_log = unlock_log(2, emitter, SEQUENCE);
         let unlock = decode_transfer(
             decode(
-                &unlock_log(2, emitter, SEQUENCE),
-                BridgeProtocol::Wormhole,
-                "eip155:1".to_string(),
-                "Ethereum".to_string(),
-                format!("0x{TOKEN_BRIDGE}"),
-                "unlock".to_string(),
-                2,
-                2,
-                H256::zero(),
-                1,
-                2,
-                0,
-                "0".to_string(),
-                "0xtoken".to_string(),
-                Some("WETH".to_string()),
-                Some(&calldata_carrying(&payload)),
+                DecodeParams {
+                    log: &unlock_log,
+                    protocol: BridgeProtocol::Wormhole,
+                    bridge_address: format!("0x{TOKEN_BRIDGE}"),
+                    transaction_input: Some(&calldata_carrying(&payload)),
+                },
+                &EventMetadata {
+                    event_id: "unlock".to_string(),
+                    block_number: 2,
+                    block_timestamp: 2,
+                    transaction_hash: H256::zero(),
+                    log_index: 1,
+                    event_timestamp: 2,
+                    gas_used: 0,
+                    gas_price: "0".to_string(),
+                    chain: "eip155:1".to_string(),
+                    chain_name: "Ethereum".to_string(),
+                    token: "0xtoken".to_string(),
+                    token_symbol: Some("WETH".to_string()),
+                },
             )
             .expect("unlock decodes"),
         );
@@ -577,29 +612,35 @@ mod tests {
         assert_eq!(lock.amount, unlock.amount);
         assert_eq!(
             lock.amount,
-            Decimal::new(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be()).expect("valid decimal bytes")
+            Decimal::new(BigInt::from(WETH_EIGHTEEN_DECIMALS).to_signed_bytes_be())
+                .expect("valid decimal bytes")
         );
     }
 
     #[test]
     fn unlock_without_calldata_is_reported_lost_rather_than_emitted_with_a_zero_amount() {
+        let log = unlock_log(2, [7u8; 32], SEQUENCE);
         let outcome = decode(
-            &unlock_log(2, [7u8; 32], SEQUENCE),
-            BridgeProtocol::Wormhole,
-            "eip155:1".to_string(),
-            "Ethereum".to_string(),
-            format!("0x{TOKEN_BRIDGE}"),
-            "unlock".to_string(),
-            1,
-            1,
-            H256::zero(),
-            0,
-            1,
-            0,
-            "0".to_string(),
-            "0xtoken".to_string(),
-            None,
-            None,
+            DecodeParams {
+                log: &log,
+                protocol: BridgeProtocol::Wormhole,
+                bridge_address: format!("0x{TOKEN_BRIDGE}"),
+                transaction_input: None,
+            },
+            &EventMetadata {
+                event_id: "unlock".to_string(),
+                block_number: 1,
+                block_timestamp: 1,
+                transaction_hash: H256::zero(),
+                log_index: 0,
+                event_timestamp: 1,
+                gas_used: 0,
+                gas_price: "0".to_string(),
+                chain: "eip155:1".to_string(),
+                chain_name: "Ethereum".to_string(),
+                token: "0xtoken".to_string(),
+                token_symbol: None,
+            },
         )
         .expect("a missing VAA is data loss, not a decode error");
 
@@ -624,7 +665,9 @@ mod tests {
         let log = Log {
             address: bridge_address(),
             topics: vec![
-                H256::from_slice(&keccak256("LogMessagePublished(address,uint64,uint32,bytes,uint8)")),
+                H256::from_slice(&keccak256(
+                    "LogMessagePublished(address,uint64,uint32,bytes,uint8)",
+                )),
                 H256::from(other_sender),
             ],
             data: Bytes::from(abi_encode(&[
@@ -637,22 +680,26 @@ mod tests {
         };
 
         let outcome = decode(
-            &log,
-            BridgeProtocol::Wormhole,
-            "eip155:1".to_string(),
-            "Ethereum".to_string(),
-            format!("0x{TOKEN_BRIDGE}"),
-            "lock".to_string(),
-            1,
-            1,
-            H256::zero(),
-            0,
-            1,
-            0,
-            "0".to_string(),
-            "0xtoken".to_string(),
-            None,
-            None,
+            DecodeParams {
+                log: &log,
+                protocol: BridgeProtocol::Wormhole,
+                bridge_address: format!("0x{TOKEN_BRIDGE}"),
+                transaction_input: None,
+            },
+            &EventMetadata {
+                event_id: "lock".to_string(),
+                block_number: 1,
+                block_timestamp: 1,
+                transaction_hash: H256::zero(),
+                log_index: 0,
+                event_timestamp: 1,
+                gas_used: 0,
+                gas_price: "0".to_string(),
+                chain: "eip155:1".to_string(),
+                chain_name: "Ethereum".to_string(),
+                token: "0xtoken".to_string(),
+                token_symbol: None,
+            },
         )
         .expect("an unrelated application is not a decode error");
 

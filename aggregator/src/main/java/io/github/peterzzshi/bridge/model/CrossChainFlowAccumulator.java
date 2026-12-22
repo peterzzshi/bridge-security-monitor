@@ -10,6 +10,7 @@ public class CrossChainFlowAccumulator implements WindowStamped {
   public BigInteger totalOutflow = BigInteger.ZERO;
   public BigInteger netFlow = BigInteger.ZERO;
   public double imbalanceRatio = 0.0;
+  public long windowStart;
   public long windowEnd;
 
   public CrossChainFlowAccumulator() {
@@ -20,6 +21,11 @@ public class CrossChainFlowAccumulator implements WindowStamped {
     this.bridgeAddress = bridgeAddress;
     this.protocol = protocol;
     this.windowEnd = windowEnd;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override

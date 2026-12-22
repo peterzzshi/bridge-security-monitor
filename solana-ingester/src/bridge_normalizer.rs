@@ -1,4 +1,3 @@
-use crate::bridge_decoder::BridgeProtocol;
 use crate::rpc_retry::RetryableRpcClient;
 use anyhow::Result;
 use dex_ingester_common::DecodeOutcome;
@@ -9,7 +8,6 @@ pub struct BridgeNormalizer {
     chain: String,
     chain_name: String,
     program_id: Pubkey,
-    protocol: BridgeProtocol,
     rpc_client: Arc<RetryableRpcClient>,
 }
 
@@ -24,14 +22,12 @@ impl BridgeNormalizer {
         chain: String,
         chain_name: String,
         program_id: Pubkey,
-        protocol: BridgeProtocol,
         rpc_client: Arc<RetryableRpcClient>,
     ) -> Self {
         Self {
             chain,
             chain_name,
             program_id,
-            protocol,
             rpc_client,
         }
     }
@@ -54,25 +50,27 @@ impl BridgeNormalizer {
         let event_id = format!("{}:{}", tx_signature, instruction_index);
 
         crate::bridge_decoder::decode_instruction(
-            &self.program_id,
-            self.protocol,
-            instruction_data,
-            self.chain.clone(),
-            self.chain_name.clone(),
-            self.program_id.to_string(),
-            event_id,
-            slot as i64,
-            block_timestamp,
-            tx_signature,
-            0,
-            event_timestamp,
-            fee,
-            token_mint,
-            token_symbol,
-            token_decimals,
-            vaa_account,
-            published_message,
-            &self.rpc_client,
+            crate::bridge_decoder::DecodeParams {
+                data: instruction_data,
+                token_decimals,
+                vaa_account,
+                published_message,
+                rpc_client: &self.rpc_client,
+            },
+            &crate::bridge_decoder::EventMetadata {
+                event_id,
+                block_number: slot as i64,
+                block_timestamp,
+                transaction_hash: tx_signature,
+                log_index: 0,
+                event_timestamp,
+                fee,
+                chain: self.chain.clone(),
+                chain_name: self.chain_name.clone(),
+                bridge_address: self.program_id.to_string(),
+                token_mint: token_mint.map(|m| m.to_string()),
+                token_symbol: token_symbol.map(String::from),
+            },
         )
         .await
     }

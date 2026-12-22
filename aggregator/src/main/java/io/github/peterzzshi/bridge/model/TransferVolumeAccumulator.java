@@ -13,6 +13,7 @@ public class TransferVolumeAccumulator implements WindowStamped {
   public int unlockCount = 0;
   public BigInteger totalLockAmount = BigInteger.ZERO;
   public BigInteger totalUnlockAmount = BigInteger.ZERO;
+  public long windowStart;
   public long windowEnd;
 
   public TransferVolumeAccumulator() {
@@ -24,6 +25,11 @@ public class TransferVolumeAccumulator implements WindowStamped {
     this.chain = chain;
     this.protocol = protocol;
     this.windowEnd = windowEnd;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override

@@ -38,19 +38,28 @@ open class AlertBroadcaster(
         val frame = Frame.Text(json)
         val deadConnections = mutableListOf<String>()
 
-        connections.forEach { (sessionId, connection) ->
-            if (connection.filters == null || connection.filters.matches(alert)) {
-                try {
-                    connection.session.send(frame)
-                } catch (e: ClosedSendChannelException) {
-                    logger.warn("Dead connection detected: $sessionId")
-                    deadConnections.add(sessionId)
-                } catch (e: Exception) {
-                    logger.error("Failed to send to $sessionId", e)
-                    deadConnections.add(sessionId)
+        // Broadcast to all matching clients concurrently with per-client timeout
+        connections.map { (sessionId, connection) ->
+            kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                if (connection.filters == null || connection.filters.matches(alert)) {
+                    try {
+                        // 5-second timeout per client
+                        kotlinx.coroutines.withTimeout(5000L) {
+                            connection.session.send(frame)
+                        }
+                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                        logger.warn("Timeout sending to $sessionId")
+                        synchronized(deadConnections) { deadConnections.add(sessionId) }
+                    } catch (e: ClosedSendChannelException) {
+                        logger.warn("Dead connection detected: $sessionId")
+                        synchronized(deadConnections) { deadConnections.add(sessionId) }
+                    } catch (e: Exception) {
+                        logger.error("Failed to send to $sessionId", e)
+                        synchronized(deadConnections) { deadConnections.add(sessionId) }
+                    }
                 }
             }
-        }
+        }.forEach { it.await() }
 
         deadConnections.forEach { removeConnection(it) }
     }

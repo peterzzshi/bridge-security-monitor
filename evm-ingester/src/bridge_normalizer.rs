@@ -44,24 +44,28 @@ impl BridgeNormalizer {
         let event_id = format!("{:?}:{}", transaction_hash, log_index);
 
         crate::bridge_decoder::decode(
-            &log,
-            self.protocol,
-            self.chain_id.clone(),
-            "Ethereum".to_string(),
-            self.bridge_address.clone(),
-            event_id,
-            block_number.as_u64() as i64,
-            block_timestamp,
-            transaction_hash,
-            log_index.as_u32() as i32,
-            event_timestamp,
-            gas_used,
-            gas_price,
-            token_address
-                .map(|addr| format!("{:?}", addr))
-                .unwrap_or_default(),
-            token_symbol.map(String::from),
-            transaction_input,
+            crate::bridge_decoder::DecodeParams {
+                log: &log,
+                protocol: self.protocol,
+                bridge_address: self.bridge_address.clone(),
+                transaction_input,
+            },
+            &crate::bridge_decoder::EventMetadata {
+                event_id,
+                block_number: block_number.as_u64() as i64,
+                block_timestamp,
+                transaction_hash,
+                log_index: log_index.as_u32() as i32,
+                event_timestamp,
+                gas_used,
+                gas_price,
+                chain: self.chain_id.clone(),
+                chain_name: "Ethereum".to_string(),
+                token: token_address
+                    .map(|addr| format!("{:?}", addr))
+                    .unwrap_or_default(),
+                token_symbol: token_symbol.map(String::from),
+            },
         )
     }
 }

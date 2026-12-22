@@ -9,13 +9,21 @@ data class AlertFilters(
     val alertTypes: Set<String>? = null
 ) {
     companion object {
-        fun fromQueryParams(params: Map<String, List<String>>): AlertFilters =
-            AlertFilters(
+        fun fromQueryParams(params: Map<String, List<String>>): AlertFilters {
+            // Parse alertTypes: split comma-separated values and deduplicate
+            val alertTypes = params["alertTypes"]
+                ?.flatMap { it.split(",") }
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+
+            return AlertFilters(
                 bridgeAddress = params["bridgeAddress"]?.firstOrNull(),
                 chain = params["chain"]?.firstOrNull(),
                 minSeverity = params["severity"]?.firstOrNull()?.let { Severity.valueOf(it.uppercase()) },
-                alertTypes = params["alertTypes"]?.toSet()
+                alertTypes = alertTypes
             )
+        }
     }
 
     fun matches(alert: io.github.peterzzshi.bridge.alerting.model.Alert): Boolean {

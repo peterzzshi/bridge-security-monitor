@@ -120,10 +120,11 @@ async fn spawn_bridge(
         Arc::new(config.tokens.clone()),
     );
 
+    // Use Depth(0) to publish immediately once head - confirmations is reached.
+    // The polling loop already subtracts confirmations from head, so events arrive
+    // already finalized.
     let processor = Arc::new(EventProcessor::new(
-        Arc::new(FinalityBuffer::new(FinalityMode::Depth(
-            bridge.confirmations,
-        ))),
+        Arc::new(FinalityBuffer::new(FinalityMode::Depth(0))),
         Arc::clone(&publisher),
     ));
 
@@ -169,7 +170,15 @@ where
 
     // Start from current head (fresh run only - no persistent state)
     let current_head = rpc.get_block_number().await?;
-    let mut next_block = current_head.saturating_sub(U64::from(confirmations));
+
+    // Start at the first block after applying confirmations, not before
+    let startup_finalized = if current_head >= U64::from(confirmations) {
+        current_head - U64::from(confirmations)
+    } else {
+        U64::from(0)
+    };
+
+    let mut next_block = startup_finalized + U64::from(1);
 
     info!(
         bridge = %bridge_name,
@@ -237,20 +246,57 @@ where
             "Fetched logs"
         );
 
-        // Process each log with canonical block hash verification
+        // Process each log with canonical block hash verification.
+        // Group logs by block number to minimize RPC calls.
+        let mut logs_by_block: std::collections::HashMap<u64, Vec<Log>> =
+            std::collections::HashMap::new();
+
         for log in logs {
-            let block_hash = log.block_hash;
-            match handler.process_log(log, block_hash).await {
-                Ok(DecodeOutcome::Decoded(event)) => {
-                    // Process through finality buffer and publish immediately if confirmed
-                    processor.process(event, None, bridge_name).await;
-                }
-                Ok(DecodeOutcome::NotReported) => {}
-                Ok(DecodeOutcome::DataLost(reason)) => {
-                    warn!(bridge = %bridge_name, "Bridge event lost: {}", reason);
+            if let Some(block_num) = log.block_number {
+                logs_by_block
+                    .entry(block_num.as_u64())
+                    .or_default()
+                    .push(log);
+            } else {
+                warn!(bridge = %bridge_name, "Log missing block number, skipping");
+            }
+        }
+
+        for (block_num, block_logs) in logs_by_block {
+            // Fetch canonical block hash for this block number
+            let canonical_hash = match rpc.get_block(U64::from(block_num)).await {
+                Ok(Some(block)) => block.hash,
+                Ok(None) => {
+                    warn!(
+                        bridge = %bridge_name,
+                        block = block_num,
+                        "Block not found, skipping logs"
+                    );
+                    continue;
                 }
                 Err(e) => {
-                    warn!(bridge = %bridge_name, "Failed to decode log: {:#}", e);
+                    warn!(
+                        bridge = %bridge_name,
+                        block = block_num,
+                        "Failed to fetch canonical block hash: {:#}", e
+                    );
+                    continue;
+                }
+            };
+
+            for log in block_logs {
+                match handler.process_log(log, canonical_hash).await {
+                    Ok(DecodeOutcome::Decoded(event)) => {
+                        // Process through finality buffer and publish immediately if confirmed
+                        processor.process(*event, None, bridge_name).await;
+                    }
+                    Ok(DecodeOutcome::NotReported) => {}
+                    Ok(DecodeOutcome::DataLost(reason)) => {
+                        warn!(bridge = %bridge_name, "Bridge event lost: {}", reason);
+                    }
+                    Err(e) => {
+                        warn!(bridge = %bridge_name, "Failed to decode log: {:#}", e);
+                    }
                 }
             }
         }

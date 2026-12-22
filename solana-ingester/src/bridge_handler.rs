@@ -1,4 +1,3 @@
-use crate::bridge_decoder::BridgeProtocol;
 use crate::bridge_normalizer::BridgeNormalizer;
 use crate::config::Token;
 use crate::rpc_retry::RetryableRpcClient;
@@ -23,19 +22,12 @@ impl BridgeHandler {
         chain_id: String,
         chain_name: String,
         program_id: String,
-        protocol: BridgeProtocol,
         rpc_client: Arc<RetryableRpcClient>,
         tokens: Arc<BTreeMap<Pubkey, Token>>,
     ) -> Self {
         let program_id = Pubkey::from_str(&program_id).expect("valid program_id");
         Self {
-            normalizer: BridgeNormalizer::new(
-                chain_id,
-                chain_name,
-                program_id,
-                protocol,
-                rpc_client.clone(),
-            ),
+            normalizer: BridgeNormalizer::new(chain_id, chain_name, program_id, rpc_client.clone()),
             rpc_client,
             tokens,
         }
@@ -171,7 +163,7 @@ impl BridgeHandler {
                 .await
             {
                 Ok(DecodeOutcome::Decoded(event)) => {
-                    events.push(event);
+                    events.push(*event);
                 }
                 Ok(DecodeOutcome::NotReported) => {}
                 Ok(DecodeOutcome::DataLost(reason)) => {

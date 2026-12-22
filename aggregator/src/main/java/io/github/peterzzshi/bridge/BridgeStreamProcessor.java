@@ -108,7 +108,8 @@ public class BridgeStreamProcessor {
         .build();
     final WatermarkStrategy<T> watermarkStrategy = WatermarkStrategy
         .<T>forBoundedOutOfOrderness(Duration.ofSeconds(config.watermarkDelaySeconds()))
-        .withTimestampAssigner((event, ignored) -> blockTimeMillis(event));
+        .withTimestampAssigner((event, ignored) -> blockTimeMillis(event))
+        .withIdleness(Duration.ofSeconds(30));
     return env.fromSource(source, watermarkStrategy, sourceName);
   }
 
@@ -201,7 +202,7 @@ public class BridgeStreamProcessor {
         config);
 
     activityStream
-        .keyBy(BridgeActivity::protocol)
+        .keyBy(activity -> activity.bridgeAddress() + ":" + activity.chain())
         .window(EventTimeSessionWindows.withGap(
             Duration.ofSeconds(config.exploitSessionGapSeconds())))
         .aggregate(new ExploitDetectionAggregateFunction(), new WindowStamp<>())
@@ -212,8 +213,8 @@ public class BridgeStreamProcessor {
   }
 
   /**
-   * Keyed by transaction hash rather than bridge address: reentrancy is a property of a single
-   * transaction making multiple lock/unlock calls, not of bridge-level volume over a window.
+   * Keyed by chain + transaction hash to distinguish identical hashes on different chains.
+   * Reentrancy is a property of a single transaction making multiple lock/unlock calls.
    */
   private static void buildReentrancyDetectionPipeline(
       final DataStream<BridgeTransferEvent> transferStream,
@@ -221,7 +222,7 @@ public class BridgeStreamProcessor {
     final KafkaSink<ReentrancyAlert> sink = createAlertSink(AlertMetadata.REENTRANCY, config);
 
     transferStream
-        .keyBy(BridgeTransferEvent::getTransactionHash)
+        .keyBy(event -> event.getChain() + ":" + event.getTransactionHash())
         .window(TumblingEventTimeWindows.of(
             Duration.ofSeconds(config.reentrancyWindowSeconds())))
         .aggregate(new ReentrancyDetectionAggregateFunction(), new WindowStamp<>())
@@ -315,9 +316,9 @@ public class BridgeStreamProcessor {
   }
 
   /**
-   * Stamps each aggregate with the end timestamp of the window that produced it, so sinks report
-   * when a result is from instead of {@code windowEnd = 0}. A window function is required because
-   * {@code AggregateFunction} never sees the window itself.
+   * Stamps each aggregate with the start and end timestamps of the window that produced it, so
+   * sinks report the actual window bounds instead of only the end. A window function is required
+   * because {@code AggregateFunction} never sees the window itself.
    */
   private static class WindowStamp<T extends WindowStamped>
       extends ProcessWindowFunction<T, T, String, TimeWindow> {
@@ -331,8 +332,10 @@ public class BridgeStreamProcessor {
         final Context context,
         final Iterable<T> elements,
         final Collector<T> out) {
+      final long windowStart = context.window().getStart();
       final long windowEnd = context.window().getEnd();
       for (final T element : elements) {
+        element.setWindowStart(windowStart);
         element.setWindowEnd(windowEnd);
         out.collect(element);
       }

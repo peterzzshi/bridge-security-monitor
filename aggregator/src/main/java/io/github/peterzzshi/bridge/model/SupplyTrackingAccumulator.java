@@ -13,6 +13,7 @@ public class SupplyTrackingAccumulator implements WindowStamped {
   public BigInteger totalMinted = BigInteger.ZERO;
   public BigInteger totalBurned = BigInteger.ZERO;
   public BigInteger netMinted = BigInteger.ZERO;
+  public long windowStart;
   public long windowEnd;
 
   public SupplyTrackingAccumulator() {
@@ -24,6 +25,11 @@ public class SupplyTrackingAccumulator implements WindowStamped {
     this.chain = chain;
     this.protocol = protocol;
     this.windowEnd = windowEnd;
+  }
+
+  @Override
+  public void setWindowStart(final long windowStart) {
+    this.windowStart = windowStart;
   }
 
   @Override
