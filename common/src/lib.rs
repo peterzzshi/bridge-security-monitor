@@ -148,6 +148,7 @@ pub struct BridgeSupplyEvent {
     pub amount: Decimal,
     pub source_chain: Option<String>,
     pub message_hash: Option<String>,
+    pub sequence_number: Option<i64>,
 }
 
 impl BridgeSupplyEvent {
@@ -350,6 +351,7 @@ mod tests {
             amount: Decimal::new(vec![1]).expect("valid decimal bytes"),
             source_chain: None,
             message_hash: None,
+            sequence_number: None,
         }
     }
 

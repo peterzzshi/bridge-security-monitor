@@ -21,9 +21,16 @@ sealed interface AlertDelivery {
 fun classifyDelivery(
     existing: List<Alert>,
     incoming: Alert,
-): AlertDelivery =
-    if (existing.any { it.identity == incoming.identity }) {
-        AlertDelivery.Replay(incoming)
-    } else {
-        AlertDelivery.Fresh(incoming)
+): AlertDelivery {
+    val sameIdentity = existing.filter { it.identity == incoming.identity }
+    if (sameIdentity.isEmpty()) return AlertDelivery.Fresh(incoming)
+    // A CrossChainCorrelationAlert with patterns is considered the final version of an
+    // incomplete entry (empty patterns). Allow it to replace the placeholder.
+    if (incoming is CrossChainCorrelationAlert &&
+        incoming.patterns.isNotEmpty() &&
+        sameIdentity.all { it is CrossChainCorrelationAlert && it.patterns.isEmpty() }
+    ) {
+        return AlertDelivery.Fresh(incoming)
     }
+    return AlertDelivery.Replay(incoming)
+}

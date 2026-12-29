@@ -1,6 +1,9 @@
+package io.github.peterzzshi.bridge.alerting.store
+
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.github.peterzzshi.bridge.alerting.model.Alert
+import io.github.peterzzshi.bridge.alerting.model.AlertDelivery
 import io.github.peterzzshi.bridge.alerting.model.CrossChainCorrelationAlert
 import io.github.peterzzshi.bridge.alerting.model.CrossChainFlowAlert
 import io.github.peterzzshi.bridge.alerting.model.ExploitDetectionAlert
@@ -8,11 +11,14 @@ import io.github.peterzzshi.bridge.alerting.model.ReentrancyAlert
 import io.github.peterzzshi.bridge.alerting.model.SupplyTrackingAlert
 import io.github.peterzzshi.bridge.alerting.model.TransferVolumeAlert
 import io.github.peterzzshi.bridge.alerting.model.UnusualSizeAlert
+import io.github.peterzzshi.bridge.alerting.model.classifyDelivery
+import io.github.peterzzshi.bridge.alerting.model.identity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPool
 import redis.clients.jedis.params.ZAddParams
 
@@ -22,6 +28,8 @@ class RedisAlertStore(
     private val retentionLimit: Int = 100,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AlertStore {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     // Single writer mutex to serialize all alert storage operations
     private val writeMutex = Mutex()
 
@@ -33,34 +41,78 @@ class RedisAlertStore(
                 val json = mapper.writeValueAsString(alert)
 
                 jedisPool.resource.use { jedis ->
-                    jedis.zadd(key, score, json, ZAddParams().gt())
-                    jedis.zremrangeByRank(key, 0, -(retentionLimit + 1).toLong())
+                    val pipeline = jedis.pipelined()
+                    pipeline.zadd(key, score, json, ZAddParams().gt())
+                    pipeline.zremrangeByRank(key, 0, -(retentionLimit + 1).toLong())
+                    pipeline.sync()
                 }
             }
         }
 
+    /**
+     * Lookup, classify and write happen inside the write mutex in a single pipeline, so two
+     * concurrent deliveries of the same alert cannot both classify as Fresh. The broadcast
+     * callback runs after the mutex is released.
+     */
+    override suspend fun storeIfNew(
+        alert: Alert,
+        onFresh: suspend (Alert) -> Unit
+    ): AlertDelivery {
+        val delivery =
+            writeMutex.withLock {
+                withContext(ioDispatcher) {
+                    val key = buildKey(alert)
+                    val score = alert.windowEnd.toEpochMilli().toDouble()
+                    val json = mapper.writeValueAsString(alert)
+
+                    jedisPool.resource.use { jedis ->
+                        val existing =
+                            jedis
+                                .zrange(key, 0, -1)
+                                .mapNotNull { stored ->
+                                    runCatching { deserializeAlert(stored) }
+                                        .onFailure { e ->
+                                            logger.warn("Failed to deserialize alert from Redis: ${e.message}")
+                                        }.getOrNull()
+                                }
+                        val classified = classifyDelivery(existing, alert)
+                        if (classified is AlertDelivery.Fresh) {
+                            val staleMembers =
+                                existing
+                                    .filter { it.identity == alert.identity }
+                                    .map { mapper.writeValueAsString(it) }
+                            val pipeline = jedis.pipelined()
+                            staleMembers.forEach { pipeline.zrem(key, it) }
+                            pipeline.zadd(key, score, json)
+                            pipeline.zremrangeByRank(key, 0, -(retentionLimit + 1).toLong())
+                            pipeline.sync()
+                        }
+                        classified
+                    }
+                }
+            }
+        if (delivery is AlertDelivery.Fresh) {
+            onFresh(delivery.alert)
+        }
+        return delivery
+    }
+
     override suspend fun alertsAt(alert: Alert): List<Alert> =
         withContext(ioDispatcher) {
             val key = buildKey(alert)
-            // Query by stable identity key, not just windowEnd
-            // This searches across all entries for the given bridge/chain
             jedisPool.resource.use { jedis ->
-                jedis
-                    .zrange(key, 0, -1)
-                    .mapNotNull { json ->
+                val deserialized =
+                    jedis.zrange(key, 0, -1).mapNotNull { json ->
                         runCatching {
                             deserializeAlert(json)
                         }.onFailure { e ->
-                            println("Failed to deserialize alert from Redis: ${e.message}")
+                            logger.warn("Failed to deserialize alert from Redis: ${e.message}")
                         }.getOrNull()
                     }
-                    .filter { existing ->
-                        // Match by identity fields, not just windowEnd
-                        existing.bridgeAddress == alert.bridgeAddress &&
-                            existing.alertType == alert.alertType &&
-                            existing.windowStart == alert.windowStart &&
-                            existing.windowEnd == alert.windowEnd
-                    }
+                deserialized.filter { existing ->
+                    existing.bridgeAddress == alert.bridgeAddress &&
+                        existing.alertType == alert.alertType
+                }
             }
         }
 
@@ -77,8 +129,7 @@ class RedisAlertStore(
                     runCatching {
                         deserializeAlert(json)
                     }.onFailure { e ->
-                        // Log unreadable entries instead of silently discarding
-                        println("Failed to deserialize alert from Redis: ${e.message}")
+                        logger.warn("Failed to deserialize alert from Redis: ${e.message}")
                     }.getOrNull()
                 }
             }
@@ -101,8 +152,9 @@ class RedisAlertStore(
     private fun deserializeAlert(json: String): Alert {
         val tree = mapper.readTree(json)
         // Jackson writes snake_case due to PropertyNamingStrategies.SNAKE_CASE
-        val alertType = tree["alert_type"]?.asText()
-            ?: throw IllegalArgumentException("Missing alert_type field in stored JSON")
+        val alertType =
+            tree["alert_type"]?.asText()
+                ?: throw IllegalArgumentException("Missing alert_type field in stored JSON")
 
         return when (alertType) {
             "TRANSFER_VOLUME" -> mapper.readValue<TransferVolumeAlert>(json)

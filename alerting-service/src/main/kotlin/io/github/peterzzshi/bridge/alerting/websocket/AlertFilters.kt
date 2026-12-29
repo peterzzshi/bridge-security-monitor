@@ -11,11 +11,12 @@ data class AlertFilters(
     companion object {
         fun fromQueryParams(params: Map<String, List<String>>): AlertFilters {
             // Parse alertTypes: split comma-separated values and deduplicate
-            val alertTypes = params["alertTypes"]
-                ?.flatMap { it.split(",") }
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.toSet()
+            val alertTypes =
+                params["alertTypes"]
+                    ?.flatMap { it.split(",") }
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
 
             return AlertFilters(
                 bridgeAddress = params["bridgeAddress"]?.firstOrNull(),

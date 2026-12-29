@@ -2,11 +2,18 @@ package io.github.peterzzshi.bridge.alerting.websocket
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.peterzzshi.bridge.alerting.model.Alert
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
-import java.util.concurrent.ConcurrentHashMap
+import io.ktor.websocket.close
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 
 data class Connection(
     val session: DefaultWebSocketSession,
@@ -28,8 +35,15 @@ open class AlertBroadcaster(
         logger.info("WebSocket connected: $sessionId (total: ${connections.size})")
     }
 
-    fun removeConnection(sessionId: String) {
-        connections.remove(sessionId)
+    suspend fun removeConnection(sessionId: String) {
+        val connection = connections.remove(sessionId)
+        if (connection != null) {
+            runCatching {
+                connection.session.close(CloseReason(CloseReason.Codes.NORMAL, "Connection removed"))
+            }.onFailure { e ->
+                logger.warn("Error closing session $sessionId: ${e.message}")
+            }
+        }
         logger.info("WebSocket disconnected: $sessionId (total: ${connections.size})")
     }
 
@@ -38,28 +52,33 @@ open class AlertBroadcaster(
         val frame = Frame.Text(json)
         val deadConnections = mutableListOf<String>()
 
-        // Broadcast to all matching clients concurrently with per-client timeout
-        connections.map { (sessionId, connection) ->
-            kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
-                if (connection.filters == null || connection.filters.matches(alert)) {
-                    try {
-                        // 5-second timeout per client
-                        kotlinx.coroutines.withTimeout(5000L) {
-                            connection.session.send(frame)
+        supervisorScope {
+            val jobs =
+                connections.map { (sessionId, connection) ->
+                    sessionId to
+                        async {
+                            if (connection.filters == null || connection.filters.matches(alert)) {
+                                try {
+                                    withTimeout(5000L) {
+                                        connection.session.send(frame)
+                                    }
+                                } catch (e: TimeoutCancellationException) {
+                                    logger.warn("Timeout sending to $sessionId")
+                                    synchronized(deadConnections) { deadConnections.add(sessionId) }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: ClosedSendChannelException) {
+                                    logger.warn("Dead connection detected: $sessionId")
+                                    synchronized(deadConnections) { deadConnections.add(sessionId) }
+                                } catch (e: Exception) {
+                                    logger.error("Failed to send to $sessionId", e)
+                                    synchronized(deadConnections) { deadConnections.add(sessionId) }
+                                }
+                            }
                         }
-                    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                        logger.warn("Timeout sending to $sessionId")
-                        synchronized(deadConnections) { deadConnections.add(sessionId) }
-                    } catch (e: ClosedSendChannelException) {
-                        logger.warn("Dead connection detected: $sessionId")
-                        synchronized(deadConnections) { deadConnections.add(sessionId) }
-                    } catch (e: Exception) {
-                        logger.error("Failed to send to $sessionId", e)
-                        synchronized(deadConnections) { deadConnections.add(sessionId) }
-                    }
                 }
-            }
-        }.forEach { it.await() }
+            jobs.forEach { (_, deferred) -> deferred.await() }
+        }
 
         deadConnections.forEach { removeConnection(it) }
     }

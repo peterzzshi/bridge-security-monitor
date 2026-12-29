@@ -15,6 +15,9 @@ use tokio::sync::RwLock;
 
 const BLOCK_TIMESTAMP_CACHE_SIZE: usize = 128;
 
+/// Block timestamp plus the transaction hashes it was observed with, keyed by block hash.
+type BlockTimestampCache = LruCache<H256, (i64, Vec<H256>)>;
+
 /// ERC20 Transfer event signature: keccak256("Transfer(address,address,uint256)")
 const ERC20_TRANSFER_TOPIC: H256 = H256([
     0xdd, 0xf2, 0x52, 0xad, 0x1b, 0xe2, 0xc8, 0x9b, 0x69, 0xc2, 0xb0, 0x68, 0xfc, 0x37, 0x8d, 0xaa,
@@ -24,7 +27,7 @@ const ERC20_TRANSFER_TOPIC: H256 = H256([
 pub struct BridgeHandler<P: Middleware> {
     normalizer: BridgeNormalizer,
     rpc: Arc<RetryableProvider<P>>,
-    block_timestamps: Arc<RwLock<LruCache<H256, i64>>>,
+    block_timestamps: Arc<RwLock<BlockTimestampCache>>,
     tokens: Arc<BTreeMap<Address, Token>>,
 }
 
@@ -39,7 +42,7 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
         Self {
             normalizer: BridgeNormalizer::new(chain_id, bridge_address, protocol),
             rpc,
-            block_timestamps: Arc::new(RwLock::new(LruCache::new(
+            block_timestamps: Arc::new(RwLock::new(BlockTimestampCache::new(
                 NonZeroUsize::new(BLOCK_TIMESTAMP_CACHE_SIZE).unwrap(),
             ))),
             tokens,
@@ -65,13 +68,34 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             }
         }
 
-        let block_timestamp = self
-            .fetch_block_timestamp_by_hash(log_block_hash, block_number)
-            .await?;
-
         let transaction_hash = log
             .transaction_hash
             .context("log missing transaction hash")?;
+
+        let (block_timestamp, block_tx_hashes) = self
+            .fetch_block_timestamp_by_hash(log_block_hash, block_number)
+            .await?;
+
+        // Verify the log's transaction hash is in the canonical block's transaction list.
+        // A log that references a transaction absent from the block it claims to be in
+        // indicates a reorg or a malformed RPC response.
+        if !block_tx_hashes.is_empty() && !block_tx_hashes.contains(&transaction_hash) {
+            // Refetch the block to guard against a stale cache entry, then reverify.
+            {
+                let mut cache = self.block_timestamps.write().await;
+                cache.pop(&log_block_hash);
+            }
+            let (_, fresh_tx_hashes) = self
+                .fetch_block_timestamp_by_hash(log_block_hash, block_number)
+                .await?;
+            if !fresh_tx_hashes.is_empty() && !fresh_tx_hashes.contains(&transaction_hash) {
+                anyhow::bail!(
+                    "transaction {:?} not found in block {} after refetch (reorg detected)",
+                    transaction_hash,
+                    block_number
+                );
+            }
+        }
 
         let (gas_used, gas_price, token_address, transaction_input) =
             self.fetch_receipt_data(transaction_hash).await?;
@@ -90,13 +114,17 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
         self.normalizer
             .normalize(
                 log,
-                block_timestamp,
-                event_timestamp,
-                gas_used,
-                gas_price,
-                token_address.as_ref(),
-                token_symbol.as_deref(),
-                transaction_input.as_ref(),
+                crate::bridge_normalizer::EventFacts {
+                    block_timestamp,
+                    event_timestamp,
+                    gas_used,
+                    gas_price,
+                },
+                crate::bridge_normalizer::TokenFacts {
+                    token_address: token_address.as_ref(),
+                    token_symbol: token_symbol.as_deref(),
+                    transaction_input: transaction_input.as_ref(),
+                },
             )
             .inspect_err(|e| {
                 tracing::warn!(
@@ -112,11 +140,11 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
         &self,
         block_hash: H256,
         block_number: U64,
-    ) -> Result<i64> {
+    ) -> Result<(i64, Vec<H256>)> {
         {
             let mut cache = self.block_timestamps.write().await;
-            if let Some(&timestamp) = cache.get(&block_hash) {
-                return Ok(timestamp);
+            if let Some(entry) = cache.get(&block_hash) {
+                return Ok(entry.clone());
             }
         }
 
@@ -136,6 +164,15 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             );
         }
 
+        // Narrowing the U256 timestamp with `as_u64()` silently truncates, so the range is
+        // checked before the cast: a timestamp above u64::MAX must fail loudly, not wrap.
+        if block.timestamp > U256::from(u64::MAX) {
+            anyhow::bail!(
+                "block {} timestamp {:?} exceeds u64 range",
+                block_number,
+                block.timestamp
+            );
+        }
         let timestamp_u64 = block.timestamp.as_u64();
 
         // Reject zero and timestamps that would overflow when converted to milliseconds
@@ -156,13 +193,14 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
         }
 
         let timestamp = timestamp_u64 as i64;
+        let tx_hashes = block.transactions.clone();
 
         {
             let mut cache = self.block_timestamps.write().await;
-            cache.put(block_hash, timestamp);
+            cache.put(block_hash, (timestamp, tx_hashes.clone()));
         }
 
-        Ok(timestamp)
+        Ok((timestamp, tx_hashes))
     }
 
     async fn fetch_receipt_data(
@@ -182,15 +220,58 @@ impl<P: Middleware + 'static> BridgeHandler<P> {
             .map(|p| p.to_string())
             .unwrap_or_else(|| "0".to_string());
 
-        // Find the LAST ERC20 Transfer event in the receipt, which is typically the bridge's
-        // actual token transfer. Earlier transfers may be unrelated (e.g., DEX swaps before bridging).
-        // This is a heuristic; ideally we'd validate the transfer is from/to the bridge contract.
-        let token_address = receipt
-            .logs
-            .iter()
-            .rev() // Search from end to prioritize bridge's transfer
-            .find(|log| log.topics.first() == Some(&ERC20_TRANSFER_TOPIC))
-            .map(|log| log.address);
+        // Identify the bridge contract address so we can require that the ERC-20 Transfer
+        // log involves it. The bridge address stored on the normalizer is a checksummed hex
+        // string; parse it back to H160 for comparison. If parsing fails (misconfiguration)
+        // we fall back to the heuristic rather than hard-failing.
+        let bridge_addr: Option<H160> = self.normalizer.bridge_address().parse().ok();
+
+        // Select the ERC-20 Transfer log whose `from` or `to` matches the bridge address.
+        // This rejects unrelated DEX-swap transfers that may precede the actual bridge
+        // transfer in the same receipt. When the bridge address is not parseable, or no
+        // matching log is found, fall back to the last Transfer log as before.
+        let token_address = if let Some(bridge) = bridge_addr {
+            let bridge_match = receipt.logs.iter().find(|log| {
+                if log.topics.first() != Some(&ERC20_TRANSFER_TOPIC) {
+                    return false;
+                }
+                // topics[1] = from (padded H256), topics[2] = to (padded H256)
+                let from_matches = log
+                    .topics
+                    .get(1)
+                    .is_some_and(|t| H160::from_slice(&t.as_bytes()[12..]) == bridge);
+                let to_matches = log
+                    .topics
+                    .get(2)
+                    .is_some_and(|t| H160::from_slice(&t.as_bytes()[12..]) == bridge);
+                from_matches || to_matches
+            });
+
+            if bridge_match.is_none() {
+                tracing::warn!(
+                    tx = ?transaction_hash,
+                    bridge = %self.normalizer.bridge_address(),
+                    "no ERC-20 Transfer log involving the bridge address found in receipt"
+                );
+            }
+
+            bridge_match
+                .or_else(|| {
+                    receipt
+                        .logs
+                        .iter()
+                        .rev()
+                        .find(|log| log.topics.first() == Some(&ERC20_TRANSFER_TOPIC))
+                })
+                .map(|log| log.address)
+        } else {
+            receipt
+                .logs
+                .iter()
+                .rev()
+                .find(|log| log.topics.first() == Some(&ERC20_TRANSFER_TOPIC))
+                .map(|log| log.address)
+        };
 
         // Fetch transaction input for VAA parsing
         let transaction_input = self

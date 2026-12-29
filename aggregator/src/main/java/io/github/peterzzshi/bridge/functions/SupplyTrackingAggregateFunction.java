@@ -29,6 +29,7 @@ public class SupplyTrackingAggregateFunction implements
       acc.bridgeAddress = event.getBridgeAddress();
       acc.chain = event.getChain();
       acc.protocol = event.getProtocol().toString();
+      acc.token = event.getWrappedToken();
     }
     if (acc.tokenSymbol.isUndefined()) {
       acc.tokenSymbol = TriState.ofNullable(event.getWrappedTokenSymbol());
@@ -52,6 +53,7 @@ public class SupplyTrackingAggregateFunction implements
   public SupplyTrackingAccumulator getResult(final SupplyTrackingAccumulator acc) {
     final SupplyTrackingAccumulator result = new SupplyTrackingAccumulator(
         acc.bridgeAddress, acc.chain, acc.protocol, acc.windowEnd);
+    result.token = acc.token;
     result.tokenSymbol = acc.tokenSymbol;
     result.mintCount = acc.mintCount;
     result.burnCount = acc.burnCount;
@@ -72,6 +74,7 @@ public class SupplyTrackingAggregateFunction implements
         a.windowEnd
     );
 
+    merged.token = a.token != null ? a.token : b.token;
     merged.tokenSymbol = a.tokenSymbol.isUndefined() ? b.tokenSymbol : a.tokenSymbol;
     merged.mintCount = a.mintCount + b.mintCount;
     merged.burnCount = a.burnCount + b.burnCount;

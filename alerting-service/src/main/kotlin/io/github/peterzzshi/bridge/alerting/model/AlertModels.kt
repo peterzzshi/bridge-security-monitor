@@ -22,8 +22,6 @@ enum class BridgeProtocol {
 enum class SuspiciousPattern {
     RAPID_TRANSFERS,
     LARGE_TRANSFER,
-    SUPPLY_MISMATCH,
-    UNUSUAL_SIZE
 }
 
 enum class CrossChainPattern {
@@ -53,8 +51,8 @@ data class TransferVolumeAlert(
     val unlockCount: Int,
     val totalLockAmount: BigInteger,
     val totalUnlockAmount: BigInteger,
-    val token0Symbol: String?,
-    val token1Symbol: String?
+    val token: String?,
+    val tokenSymbol: String?,
 ) : Alert
 
 data class SupplyTrackingAlert(
@@ -70,7 +68,8 @@ data class SupplyTrackingAlert(
     val totalMinted: BigInteger,
     val totalBurned: BigInteger,
     val netMinted: BigInteger,
-    val tokenSymbol: String?
+    val wrappedToken: String?,
+    val tokenSymbol: String?,
 ) : Alert
 
 data class CrossChainFlowAlert(
@@ -83,7 +82,9 @@ data class CrossChainFlowAlert(
     val totalInflow: BigInteger,
     val totalOutflow: BigInteger,
     val netFlow: BigInteger,
-    val imbalanceRatio: Double
+    val imbalanceRatio: Double,
+    val token: String?,
+    val tokenSymbol: String?,
 ) : Alert
 
 data class ExploitDetectionAlert(
@@ -94,14 +95,14 @@ data class ExploitDetectionAlert(
     override val windowEnd: Instant,
     override val severity: Severity,
     override val alertType: String = "EXPLOIT_DETECTION",
+    val token: String?,
     val suspiciousPatterns: List<SuspiciousPattern>,
     val largestSingleTransfer: BigInteger,
     val rapidTransferCount: Int,
-    val supplyMismatchDetected: Boolean,
     val totalLocked: BigInteger,
     val totalUnlocked: BigInteger,
     val totalMinted: BigInteger,
-    val totalBurned: BigInteger
+    val totalBurned: BigInteger,
 ) : Alert
 
 data class ReentrancyAlert(
@@ -119,6 +120,7 @@ data class ReentrancyAlert(
 data class UnusualSizeAlert(
     override val bridgeAddress: String,
     val chain: String,
+    val token: String?,
     val tokenSymbol: String?,
     override val windowStart: Instant,
     override val windowEnd: Instant,
@@ -126,7 +128,7 @@ data class UnusualSizeAlert(
     override val alertType: String = "UNUSUAL_SIZE",
     val count: Long,
     val mean: Double,
-    val stddev: Double
+    val stddev: Double,
 ) : Alert
 
 fun Alert.toJson(mapper: ObjectMapper): String = mapper.writeValueAsString(this)

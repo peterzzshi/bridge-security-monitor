@@ -35,7 +35,7 @@ class CrossChainFlowAggregateFunctionTest {
   }
 
   private static BridgeActivity activity(final EventKind kind, final String amount) {
-    return new BridgeActivity(kind, "0x123", "ethereum", "wormhole", new BigInteger(amount));
+    return new BridgeActivity(kind, "0x123", "ethereum", "wormhole", "0xtoken", new BigInteger(amount));
   }
 
   @Provide

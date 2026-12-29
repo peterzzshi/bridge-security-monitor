@@ -2,8 +2,9 @@ package io.github.peterzzshi.bridge;
 
 import io.github.peterzzshi.bridge.config.AlertMetadata;
 import io.github.peterzzshi.bridge.config.BridgeStreamProcessorConfig;
-import io.github.peterzzshi.bridge.functions.CrossChainCorrelationAggregateFunction;
+import io.github.peterzzshi.bridge.functions.CrossChainCorrelationCoProcessFunction;
 import io.github.peterzzshi.bridge.functions.CrossChainFlowAggregateFunction;
+import io.github.peterzzshi.bridge.functions.DeduplicationFunction;
 import io.github.peterzzshi.bridge.functions.ExploitDetectionAggregateFunction;
 import io.github.peterzzshi.bridge.functions.ReentrancyDetectionAggregateFunction;
 import io.github.peterzzshi.bridge.functions.SupplyTrackingAggregateFunction;
@@ -76,16 +77,25 @@ public class BridgeStreamProcessor {
         config.bridgeSupplyTopic(), "bridge-supply-consumer", BridgeSupplyEvent.class,
         "Bridge Supply Events");
 
-    final DataStream<BridgeActivity> activityStream =
-        unionBridgeActivity(transferStream, supplyStream);
+    final DataStream<BridgeTransferEvent> dedupedTransfer = transferStream
+        .keyBy(e -> e.getChain() + ":" + e.getEventId())
+        .process(new DeduplicationFunction<>())
+        .name("Transfer Deduplication");
+    final DataStream<BridgeSupplyEvent> dedupedSupply = supplyStream
+        .keyBy(e -> e.getChain() + ":" + e.getEventId())
+        .process(new DeduplicationFunction<>())
+        .name("Supply Deduplication");
 
-    buildTransferVolumePipeline(transferStream, config);
-    buildSupplyTrackingPipeline(supplyStream, config);
+    final DataStream<BridgeActivity> activityStream =
+        unionBridgeActivity(dedupedTransfer, dedupedSupply);
+
+    buildTransferVolumePipeline(dedupedTransfer, config);
+    buildSupplyTrackingPipeline(dedupedSupply, config);
     buildCrossChainFlowPipeline(activityStream, config);
     buildExploitDetectionPipeline(activityStream, config);
-    buildReentrancyDetectionPipeline(transferStream, config);
-    buildUnusualSizePipeline(transferStream, config);
-    buildCrossChainCorrelationPipeline(transferStream, config);
+    buildReentrancyDetectionPipeline(dedupedTransfer, config);
+    buildUnusualSizePipeline(dedupedTransfer, config);
+    buildCrossChainCorrelationPipeline(dedupedTransfer, dedupedSupply, config);
 
     LOG.info("Starting Bridge Stream Processor with 7 pipelines");
     env.execute("Bridge Security Monitor");
@@ -114,18 +124,29 @@ public class BridgeStreamProcessor {
   }
 
   private static long blockTimeMillis(final SpecificRecord event) {
-    final long blockTimestamp = switch (event) {
-      case BridgeTransferEvent e -> e.getBlockTimestamp();
-      case BridgeSupplyEvent e -> e.getBlockTimestamp();
+    final String eventId;
+    final long blockTimestamp;
+    switch (event) {
+      case BridgeTransferEvent e -> { eventId = e.getEventId(); blockTimestamp = e.getBlockTimestamp(); }
+      case BridgeSupplyEvent e -> { eventId = e.getEventId(); blockTimestamp = e.getBlockTimestamp(); }
       default -> throw new IllegalArgumentException("Unknown event type: " + event.getClass());
-    };
-
-    if (blockTimestamp <= 0) {
-      throw new IllegalArgumentException(
-          "Block timestamp must be positive, got: " + blockTimestamp);
     }
 
-    return Math.multiplyExact(blockTimestamp, 1_000L);
+    if (blockTimestamp <= 0) {
+      LOG.warn("Dropping event with non-positive timestamp: eventId={}, blockTimestamp={}",
+          eventId, blockTimestamp);
+      return Long.MIN_VALUE;
+    }
+
+    final long wallClockMs = System.currentTimeMillis();
+    final long eventMs = blockTimestamp * 1_000L;
+    if (eventMs > wallClockMs + 10L * 60L * 1_000L) {
+      LOG.warn("Dropping event with future-skewed timestamp: eventId={}, blockTimestamp={}",
+          eventId, blockTimestamp);
+      return Long.MIN_VALUE;
+    }
+
+    return eventMs;
   }
 
   @SuppressWarnings("unchecked")
@@ -187,9 +208,10 @@ public class BridgeStreamProcessor {
         config);
 
     activityStream
-        .keyBy(BridgeActivity::bridgeAddress)
+        .keyBy(a -> a.bridgeAddress() + ":" + a.token())
         .window(TumblingEventTimeWindows.of(Duration.ofSeconds(config.flowWindowSeconds())))
         .aggregate(new CrossChainFlowAggregateFunction(), new WindowStamp<>())
+        .filter(acc -> acc.totalInflow.signum() != 0 || acc.totalOutflow.signum() != 0)
         .map(new CrossChainFlowAlertMapper(Duration.ofSeconds(config.flowWindowSeconds())))
         .sinkTo(sink)
         .name("Cross-Chain Flow Kafka Sink");
@@ -202,7 +224,7 @@ public class BridgeStreamProcessor {
         config);
 
     activityStream
-        .keyBy(activity -> activity.bridgeAddress() + ":" + activity.chain())
+        .keyBy(activity -> activity.bridgeAddress() + ":" + activity.chain() + ":" + activity.token())
         .window(EventTimeSessionWindows.withGap(
             Duration.ofSeconds(config.exploitSessionGapSeconds())))
         .aggregate(new ExploitDetectionAggregateFunction(), new WindowStamp<>())
@@ -254,24 +276,24 @@ public class BridgeStreamProcessor {
   }
 
   /**
-   * Correlates the two legs of one Wormhole message by {@code message_hash}, which both ingesters
-   * populate from the VAA header ({@code emitterChainId:emitterAddressHex:sequence}). A session
-   * window rather than a tumbling one: a tumbling window splits any pair that straddles a window
-   * boundary into a lock-only and an unlock-only window, manufacturing two false alerts, while a
-   * 5-minute gap still closes an unmatched leg and emits it.
+   * Correlates the lock leg (transfer stream) with the mint leg (supply stream) of one Wormhole
+   * message, keyed by {@code message_hash}, which both ingesters populate from the VAA header
+   * ({@code emitterChainId:emitterAddressHex:sequence}). Event-time session windows cannot pair
+   * two structurally different streams, so the legs are joined with a connected keyed stream: the
+   * first leg to arrive registers a 30-minute processing-time deadline and the second cancels it,
+   * which closes unmatched legs without manufacturing false pairs across window boundaries.
    */
   private static void buildCrossChainCorrelationPipeline(
       final DataStream<BridgeTransferEvent> transferStream,
+      final DataStream<BridgeSupplyEvent> supplyStream,
       final BridgeStreamProcessorConfig config) {
     final KafkaSink<CrossChainCorrelationAlert> sink = createAlertSink(
         AlertMetadata.CROSS_CHAIN_CORRELATION, config);
 
     transferStream
-        .filter(event -> event.getMessageHash() != null)
-        .keyBy(BridgeTransferEvent::getMessageHash)
-        .window(EventTimeSessionWindows.withGap(
-            Duration.ofSeconds(config.correlationGapSeconds())))
-        .aggregate(new CrossChainCorrelationAggregateFunction(), new WindowStamp<>())
+        .connect(supplyStream)
+        .keyBy(BridgeTransferEvent::getMessageHash, BridgeSupplyEvent::getMessageHash)
+        .process(new CrossChainCorrelationCoProcessFunction())
         .filter(acc -> !acc.patterns.isEmpty())
         .map(new CrossChainCorrelationAlertMapper(
             Duration.ofSeconds(config.correlationGapSeconds())))
@@ -296,6 +318,7 @@ public class BridgeStreamProcessor {
             e.getBridgeAddress(),
             e.getChain(),
             e.getProtocol().toString(),
+            e.getToken(),
             e.getAmount().unscaledValue()))
         .union(supplyStream.map(e -> new BridgeActivity(
             e.getOperation() == io.github.peterzzshi.bridge.schema.event.SupplyOperation.mint
@@ -304,15 +327,8 @@ public class BridgeStreamProcessor {
             e.getBridgeAddress(),
             e.getChain(),
             e.getProtocol().toString(),
+            e.getWrappedToken(),
             e.getAmount().unscaledValue())));
-  }
-
-  private static String bridgeChainKey(final BridgeTransferEvent event) {
-    return event.getBridgeAddress() + ":" + event.getChain();
-  }
-
-  private static String bridgeChainKey(final BridgeSupplyEvent event) {
-    return event.getBridgeAddress() + ":" + event.getChain();
   }
 
   /**

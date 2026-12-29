@@ -16,6 +16,7 @@
     {"name": "totalMinted", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "totalBurned", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "netMinted", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
-    {"name": "tokenSymbol", "type": ["null", "string"], "default": null, "doc": "TriState merge result - may be null if enrichment not implemented"}
+    {"name": "wrappedToken", "type": ["null", "string"], "default": null, "doc": "Wrapped-token address or mint this window aggregated; the window is keyed per asset"},
+    {"name": "tokenSymbol", "type": ["null", "string"], "default": null}
   ]
 }

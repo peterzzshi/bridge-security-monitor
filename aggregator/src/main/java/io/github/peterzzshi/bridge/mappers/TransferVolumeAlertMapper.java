@@ -41,8 +41,8 @@ public class TransferVolumeAlertMapper implements MapFunction<TransferVolumeAccu
         .setUnlockCount(acc.unlockCount)
         .setTotalLockAmount(new BigDecimal(acc.totalLockAmount))
         .setTotalUnlockAmount(new BigDecimal(acc.totalUnlockAmount))
-        .setToken0Symbol(acc.token0Symbol.toNullable())
-        .setToken1Symbol(acc.token1Symbol.toNullable())
+        .setToken(acc.token)
+        .setTokenSymbol(acc.tokenSymbol.toNullable())
         .build();
   }
 }

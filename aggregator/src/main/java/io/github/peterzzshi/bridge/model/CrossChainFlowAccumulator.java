@@ -6,6 +6,7 @@ public class CrossChainFlowAccumulator implements WindowStamped {
 
   public String bridgeAddress;
   public String protocol;
+  public String token;
   public BigInteger totalInflow = BigInteger.ZERO;
   public BigInteger totalOutflow = BigInteger.ZERO;
   public BigInteger netFlow = BigInteger.ZERO;

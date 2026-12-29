@@ -83,7 +83,105 @@ class AlertDeliveryTest {
         unlockCount = 0,
         totalLockAmount = totalLockAmount,
         totalUnlockAmount = BigInteger.ZERO,
-        token0Symbol = null,
-        token1Symbol = null,
+        token = null,
+        tokenSymbol = null,
+    )
+
+    @Test
+    fun `same window different token delivers the alert`() {
+        val stored = alert()
+        val otherToken = alert().copy(token = "0xOtherToken")
+        assertInstanceOf(
+            AlertDelivery.Fresh::class.java,
+            classifyDelivery(listOf(stored), otherToken),
+        )
+    }
+
+    @Test
+    fun `same window and token is a replay`() {
+        val stored = alert().copy(token = "0xToken")
+        val incoming = alert().copy(token = "0xToken")
+        assertInstanceOf(
+            AlertDelivery.Replay::class.java,
+            classifyDelivery(listOf(stored), incoming),
+        )
+    }
+
+    @Test
+    fun `incomplete correlation is replaced by final correlation with patterns`() {
+        val incomplete = correlation(patterns = emptyList())
+        val final = correlation(patterns = listOf(CrossChainPattern.CROSS_CHAIN_AMOUNT_MISMATCH))
+        assertInstanceOf(
+            AlertDelivery.Fresh::class.java,
+            classifyDelivery(listOf(incomplete), final),
+        )
+    }
+
+    @Test
+    fun `final correlation replaces only incomplete correlation`() {
+        val finalStored = correlation(patterns = listOf(CrossChainPattern.CROSS_CHAIN_AMOUNT_MISMATCH))
+        val incoming = correlation(patterns = listOf(CrossChainPattern.CROSS_CHAIN_SAME_CHAIN))
+        assertInstanceOf(
+            AlertDelivery.Replay::class.java,
+            classifyDelivery(listOf(finalStored), incoming),
+        )
+    }
+
+    @Test
+    fun `reentrancy identity keyed by transaction hash not window`() {
+        val stored =
+            reentrancy(
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+                transactionHash = "0xabc",
+            )
+        val replayedInDifferentWindow =
+            reentrancy(
+                windowStart = windowStart.plusSeconds(600),
+                windowEnd = windowEnd.plusSeconds(600),
+                transactionHash = "0xabc",
+            )
+        assertInstanceOf(
+            AlertDelivery.Replay::class.java,
+            classifyDelivery(listOf(stored), replayedInDifferentWindow),
+        )
+        val otherTransaction = reentrancy(transactionHash = "0xdef")
+        assertInstanceOf(
+            AlertDelivery.Fresh::class.java,
+            classifyDelivery(listOf(stored), otherTransaction),
+        )
+    }
+
+    private fun correlation(
+        patterns: List<CrossChainPattern>,
+        messageHash: String = "0xdeadbeef",
+    ) = CrossChainCorrelationAlert(
+        messageHash = messageHash,
+        bridgeAddress = "0xBridge123",
+        protocol = BridgeProtocol.wormhole,
+        windowStart = windowStart,
+        windowEnd = windowEnd,
+        severity = Severity.HIGH,
+        patterns = patterns,
+        lockChain = "eip155:1",
+        unlockChain = "solana:5eykt",
+        lockAmount = BigInteger.TEN,
+        unlockAmount = BigInteger.TEN,
+        timeDelta = 5L,
+    )
+
+    private fun reentrancy(
+        windowStart: Instant = this.windowStart,
+        windowEnd: Instant = this.windowEnd,
+        transactionHash: String = "0xabc",
+    ) = ReentrancyAlert(
+        bridgeAddress = "0xBridge123",
+        chain = "eip155:1",
+        windowStart = windowStart,
+        windowEnd = windowEnd,
+        severity = Severity.CRITICAL,
+        transactionHash = transactionHash,
+        lockCount = 3,
+        unlockCount = 1,
     )
 }

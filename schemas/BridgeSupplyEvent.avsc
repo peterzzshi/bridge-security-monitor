@@ -22,6 +22,7 @@
     {"name": "wrappedTokenSymbol", "type": ["null", "string"], "default": null},
     {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "sourceChain", "type": ["null", "string"], "default": null},
-    {"name": "messageHash", "type": ["null", "string"], "default": null}
+    {"name": "messageHash", "type": ["null", "string"], "default": null},
+    {"name": "sequenceNumber", "type": ["null", "long"], "default": null, "doc": "Wormhole sequence of the message that caused this supply change; joins the supply leg to the transfer leg of the same message"}
   ]
 }

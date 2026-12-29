@@ -13,19 +13,15 @@ public class CrossChainFlowAggregateFunction implements
   private static final long serialVersionUID = 1L;
 
   /**
-   * Calculate imbalance as abs(net) / total
-   * Where net = locks - burns (source-side operations only)
-   * Balanced flow (500 lock, 500 burn) = net 0, ratio 0
-   * Imbalanced (700 lock, 300 burn) = net 400, ratio 0.4
-   * We only count source-side operations: locks leaving Ethereum, burns leaving Solana.
-   * Destination operations (unlocks, mints) are ignored to avoid double-counting.
+   * Imbalance as abs(net) / total where net = inflow - outflow and total = inflow + outflow.
+   * A window with no observed volume yields 0.0 rather than a division by zero.
    */
-  private static double calculateImbalanceRatio(final BigInteger locks, final BigInteger burns) {
-    final BigInteger total = locks.add(burns);
-    if (total.equals(BigInteger.ZERO)) {
+  static double calculateImbalanceRatio(final BigInteger inflow, final BigInteger outflow) {
+    final BigInteger total = inflow.add(outflow);
+    if (total.signum() == 0) {
       return 0.0;
     }
-    final BigInteger net = locks.subtract(burns).abs();
+    final BigInteger net = inflow.subtract(outflow).abs();
     return Math.round(net.doubleValue() / total.doubleValue() * 10_000.0) / 10_000.0;
   }
 
@@ -42,17 +38,14 @@ public class CrossChainFlowAggregateFunction implements
     if (acc.bridgeAddress == null) {
       acc.bridgeAddress = activity.bridgeAddress();
       acc.protocol = activity.protocol();
+      acc.token = activity.token();
     }
 
-    // Only count source-side operations for cross-chain flow
-    // LOCK = Ethereum source (inflow to bridge system)
-    // BURN = Solana source (outflow from bridge system)
-    // UNLOCK and MINT are destination operations and should not be counted
     switch (activity.kind()) {
       case LOCK -> acc.totalInflow = acc.totalInflow.add(activity.amount());
       case BURN -> acc.totalOutflow = acc.totalOutflow.add(activity.amount());
       case UNLOCK, MINT -> {
-        // Destination operations are ignored to avoid double-counting
+        // Destination operations are ignored to avoid double-counting.
       }
     }
 
@@ -65,6 +58,7 @@ public class CrossChainFlowAggregateFunction implements
     final double imbalanceRatio = calculateImbalanceRatio(acc.totalInflow, acc.totalOutflow);
     final CrossChainFlowAccumulator result = new CrossChainFlowAccumulator(
         acc.bridgeAddress, acc.protocol, acc.windowEnd);
+    result.token = acc.token;
     result.totalInflow = acc.totalInflow;
     result.totalOutflow = acc.totalOutflow;
     result.netFlow = netFlow;
@@ -82,6 +76,7 @@ public class CrossChainFlowAggregateFunction implements
         a.windowEnd
     );
 
+    merged.token = a.token != null ? a.token : b.token;
     merged.totalInflow = a.totalInflow.add(b.totalInflow);
     merged.totalOutflow = a.totalOutflow.add(b.totalOutflow);
     merged.netFlow = merged.totalInflow.subtract(merged.totalOutflow);

@@ -7,8 +7,8 @@ public class TransferVolumeAccumulator implements WindowStamped {
   public String bridgeAddress;
   public String chain;
   public String protocol;
-  public TriState<String> token0Symbol = TriState.undefined();
-  public TriState<String> token1Symbol = TriState.undefined();
+  public String token;
+  public TriState<String> tokenSymbol = TriState.undefined();
   public int lockCount = 0;
   public int unlockCount = 0;
   public BigInteger totalLockAmount = BigInteger.ZERO;

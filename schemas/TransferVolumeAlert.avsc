@@ -15,7 +15,7 @@
     {"name": "unlockCount", "type": "int"},
     {"name": "totalLockAmount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "totalUnlockAmount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
-    {"name": "token0Symbol", "type": ["null", "string"], "default": null, "doc": "TriState merge result - may be null if enrichment not implemented"},
-    {"name": "token1Symbol", "type": ["null", "string"], "default": null, "doc": "TriState merge result - may be null if enrichment not implemented"}
+    {"name": "token", "type": ["null", "string"], "default": null, "doc": "Token address or mint this window aggregated; the window is keyed per asset, not per symbol"},
+    {"name": "tokenSymbol", "type": ["null", "string"], "default": null}
   ]
 }

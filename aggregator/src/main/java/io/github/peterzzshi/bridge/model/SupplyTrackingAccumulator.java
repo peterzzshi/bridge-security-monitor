@@ -7,6 +7,7 @@ public class SupplyTrackingAccumulator implements WindowStamped {
   public String bridgeAddress;
   public String chain;
   public String protocol;
+  public String token;
   public TriState<String> tokenSymbol = TriState.undefined();
   public int mintCount = 0;
   public int burnCount = 0;

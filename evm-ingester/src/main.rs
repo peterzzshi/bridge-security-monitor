@@ -248,8 +248,9 @@ where
 
         // Process each log with canonical block hash verification.
         // Group logs by block number to minimize RPC calls.
-        let mut logs_by_block: std::collections::HashMap<u64, Vec<Log>> =
-            std::collections::HashMap::new();
+        // BTreeMap gives ascending block order so the cursor advances monotonically.
+        let mut logs_by_block: std::collections::BTreeMap<u64, Vec<Log>> =
+            std::collections::BTreeMap::new();
 
         for log in logs {
             if let Some(block_num) = log.block_number {
@@ -262,29 +263,41 @@ where
             }
         }
 
-        for (block_num, block_logs) in logs_by_block {
-            // Fetch canonical block hash for this block number
+        // Track the highest fully-processed block so the cursor advances only
+        // past blocks where every log was handled without a fatal error.
+        let mut highest_processed: Option<u64> = None;
+
+        for (block_num, block_logs) in &logs_by_block {
+            let block_num = *block_num;
+            // Fetch canonical block hash for this block number. A fetch failure holds the
+            // cursor before this block so the next poll refetches its logs.
             let canonical_hash = match rpc.get_block(U64::from(block_num)).await {
                 Ok(Some(block)) => block.hash,
                 Ok(None) => {
                     warn!(
                         bridge = %bridge_name,
                         block = block_num,
-                        "Block not found, skipping logs"
+                        "Block not found; holding cursor so the block is retried"
                     );
-                    continue;
+                    break;
                 }
                 Err(e) => {
                     warn!(
                         bridge = %bridge_name,
                         block = block_num,
-                        "Failed to fetch canonical block hash: {:#}", e
+                        "Failed to fetch canonical block hash; holding cursor so the block is retried: {:#}",
+                        e
                     );
-                    continue;
+                    break;
                 }
             };
 
-            for log in block_logs {
+            // A block counts as fully processed only when every log in it was handled
+            // without an error. NotReported and DataLost describe the log itself and are
+            // recorded as losses, not retried; a decode or fetch error is retried.
+            let mut block_failed = false;
+
+            for log in block_logs.iter().cloned() {
                 match handler.process_log(log, canonical_hash).await {
                     Ok(DecodeOutcome::Decoded(event)) => {
                         // Process through finality buffer and publish immediately if confirmed
@@ -295,14 +308,34 @@ where
                         warn!(bridge = %bridge_name, "Bridge event lost: {}", reason);
                     }
                     Err(e) => {
-                        warn!(bridge = %bridge_name, "Failed to decode log: {:#}", e);
+                        warn!(
+                            bridge = %bridge_name,
+                            block = block_num,
+                            "Failed to decode log; holding cursor so the block is retried: {:#}",
+                            e
+                        );
+                        block_failed = true;
                     }
                 }
             }
+
+            if block_failed {
+                // Later blocks keep their logs for the next poll: the cursor must never
+                // step past an unprocessed block or those logs would be skipped for good.
+                break;
+            }
+
+            highest_processed = Some(block_num);
         }
 
-        // Advance to the next block after finalized_head
-        next_block = finalized_head + U64::from(1);
+        // Advance the cursor only past fully-processed blocks. When any block in the
+        // range failed, the cursor stays before it so its logs are refetched next poll.
+        next_block = match highest_processed {
+            Some(last) => U64::from(last) + U64::from(1),
+            // The range produced no logs to group: nothing to reprocess.
+            None if logs_by_block.is_empty() => finalized_head + U64::from(1),
+            None => next_block,
+        };
     }
 
     info!(bridge = %bridge_name, next_block = %next_block, "Polling stopped");

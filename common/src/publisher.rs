@@ -320,7 +320,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BridgeSupplyEvent, BridgeTransferEvent, Decimal, TransferDirection, SupplyOperation};
+    use crate::{
+        BridgeSupplyEvent, BridgeTransferEvent, Decimal, SupplyOperation, TransferDirection,
+    };
     use std::cell::Cell;
 
     fn config() -> PublisherConfig {
@@ -385,6 +387,7 @@ mod tests {
             amount: Decimal::new(vec![0, 15, 66, 64]).expect("valid decimal bytes"),
             source_chain: None,
             message_hash: None,
+            sequence_number: None,
         })
     }
 

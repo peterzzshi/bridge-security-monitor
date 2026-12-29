@@ -13,6 +13,8 @@
     {"name": "totalInflow", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "totalOutflow", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
     {"name": "netFlow", "type": {"type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0}},
-    {"name": "imbalanceRatio", "type": "double", "doc": "Inflow / (Inflow + Outflow), rounded to 4 decimal places"}
+    {"name": "imbalanceRatio", "type": "double", "doc": "abs(netFlow) / (totalInflow + totalOutflow), rounded to 4 decimal places; 0 when the two sides are equal"},
+    {"name": "token", "type": ["null", "string"], "default": null, "doc": "Token address or mint this window aggregated; the window is keyed per asset"},
+    {"name": "tokenSymbol", "type": ["null", "string"], "default": null}
   ]
 }

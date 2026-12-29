@@ -98,6 +98,10 @@ pub fn collect(log_messages: &[String], emitter: &[u8; 32]) -> Vec<PostedMessage
 /// destination chain selects between them. Two messages to the same destination are
 /// indistinguishable, and pairing either with this instruction would attribute a sequence that
 /// belongs to the other transfer, so that case yields `None` instead of a guess.
+///
+/// The lone-message fallback is only used when the payload carries no parseable destination
+/// chain (empty or non-Transfer payload). If the single message has a known destination that
+/// conflicts with `target_chain`, it cannot belong to this instruction and is rejected.
 pub fn select(messages: &[PostedMessage], target_chain: u16) -> Option<&PostedMessage> {
     let mut matching = messages
         .iter()
@@ -106,7 +110,20 @@ pub fn select(messages: &[PostedMessage], target_chain: u16) -> Option<&PostedMe
     match (matching.next(), matching.next()) {
         (Some(message), None) => Some(message),
         _ => match messages {
-            [single] => Some(single),
+            [single] => {
+                if let Some(dest) = single.token_transfer_destination() {
+                    if dest != target_chain {
+                        tracing::warn!(
+                            sequence = single.sequence,
+                            message_dest = dest,
+                            target_chain,
+                            "lone posted message destination chain conflicts with instruction target; rejecting"
+                        );
+                        return None;
+                    }
+                }
+                Some(single)
+            }
             _ => None,
         },
     }
@@ -208,6 +225,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_the_only_message_when_the_destination_is_unknown() {
+        // Empty payload: token_transfer_destination() returns None, so no conflict check.
         let message = PostedMessage {
             emitter_chain: 1,
             emitter_address: EMITTER,
@@ -221,6 +239,42 @@ mod tests {
             None,
             "ambiguous candidates must not be guessed at"
         );
+    }
+
+    #[test]
+    fn lone_message_with_conflicting_destination_is_rejected() {
+        // The only posted message is for chain 6, but the instruction targets chain 2.
+        // select() must return None and not attribute the wrong sequence.
+        let message = PostedMessage {
+            emitter_chain: 1,
+            emitter_address: EMITTER,
+            sequence: 77,
+            payload: transfer_payload(6),
+        };
+
+        assert_eq!(
+            select(std::slice::from_ref(&message), 2),
+            None,
+            "destination-chain conflict must be rejected even for a lone message"
+        );
+    }
+
+    #[test]
+    fn lone_message_matching_target_chain_is_accepted_in_fallback() {
+        // Payload has no destination info (non-Transfer payloadID), but the payload is long
+        // enough that token_transfer_destination() checks payload[0] and returns None because
+        // payloadID != 1. That means no conflict: the fallback should accept it.
+        let mut non_transfer = vec![0u8; 133];
+        non_transfer[0] = 2; // payloadID = 2, not a Transfer
+        let message = PostedMessage {
+            emitter_chain: 1,
+            emitter_address: EMITTER,
+            sequence: 88,
+            payload: non_transfer,
+        };
+
+        // No conflict (destination is None), so the lone message is returned.
+        assert_eq!(select(std::slice::from_ref(&message), 2), Some(&message));
     }
 
     /// Wormhole encodes EVM addresses in VAAs as 20-byte addresses left-padded to 32 bytes.

@@ -519,12 +519,22 @@ mod tests {
     }
 
     fn calldata_carrying(payload: &[u8]) -> Bytes {
+        // extract_vaa_from_calldata strips the signed-VAA header before parsing.
+        // Prepend a minimal header: version(1) + guardian_set_index(4) + sig_count(1) = 6 bytes,
+        // with sig_count=0 (no signatures) so header_len = 6 + 0*66 = 6.
+        let mut signed_vaa: Vec<u8> = vec![
+            1u8, // version
+            0, 0, 0, 0, // guardian_set_index
+            0, // sig_count = 0
+        ];
+        signed_vaa.extend_from_slice(payload);
+
         let mut calldata = vec![0xc6, 0x87, 0x85, 0x19]; // completeTransfer(bytes)
         calldata.extend_from_slice(&[0u8; 31]);
         calldata.push(32); // offset to the bytes argument
         calldata.extend_from_slice(&[0u8; 28]);
-        calldata.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        calldata.extend_from_slice(payload);
+        calldata.extend_from_slice(&(signed_vaa.len() as u32).to_be_bytes());
+        calldata.extend_from_slice(&signed_vaa);
         Bytes::from(calldata)
     }
 

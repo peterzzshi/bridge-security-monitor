@@ -32,18 +32,21 @@ public class TransferVolumeAggregateFunction implements
       acc.protocol = event.getProtocol().toString();
     }
 
+    // The stream is keyed by bridge + chain + token address, so every event in one accumulator
+    // carries the same token: capture address and symbol once from the first arrival.
+    if (acc.token == null) {
+      acc.token = event.getToken();
+    }
+    if (acc.tokenSymbol.isUndefined()) {
+      acc.tokenSymbol = TriState.ofNullable(event.getTokenSymbol());
+    }
+
     switch (event.getDirection()) {
       case lock -> {
-        if (acc.token0Symbol.isUndefined()) {
-          acc.token0Symbol = TriState.ofNullable(event.getTokenSymbol());
-        }
         acc.lockCount++;
         acc.totalLockAmount = acc.totalLockAmount.add(event.getAmount().unscaledValue());
       }
       case unlock -> {
-        if (acc.token1Symbol.isUndefined()) {
-          acc.token1Symbol = TriState.ofNullable(event.getTokenSymbol());
-        }
         acc.unlockCount++;
         acc.totalUnlockAmount = acc.totalUnlockAmount.add(event.getAmount().unscaledValue());
       }
@@ -68,8 +71,8 @@ public class TransferVolumeAggregateFunction implements
         a.windowEnd
     );
 
-    merged.token0Symbol = a.token0Symbol.isUndefined() ? b.token0Symbol : a.token0Symbol;
-    merged.token1Symbol = a.token1Symbol.isUndefined() ? b.token1Symbol : a.token1Symbol;
+    merged.token = a.token != null ? a.token : b.token;
+    merged.tokenSymbol = a.tokenSymbol.isUndefined() ? b.tokenSymbol : a.tokenSymbol;
     merged.lockCount = a.lockCount + b.lockCount;
     merged.unlockCount = a.unlockCount + b.unlockCount;
     merged.totalLockAmount = a.totalLockAmount.add(b.totalLockAmount);

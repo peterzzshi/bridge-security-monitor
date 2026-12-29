@@ -168,6 +168,7 @@ pub async fn decode_instruction(
                     amount: normalized_amount,
                     source_chain: None,
                     message_hash: params.published_message.map(|m| m.message_hash()),
+                    sequence_number: params.published_message.map(|m| m.sequence as i64),
                 },
             ))))
         }
@@ -275,6 +276,7 @@ pub async fn decode_instruction(
                     amount,
                     source_chain: Some(format!("wormhole:{}", header.emitter_chain)),
                     message_hash: Some(message_hash),
+                    sequence_number: Some(header.sequence as i64),
                 },
             ))))
         }

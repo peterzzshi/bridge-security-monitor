@@ -3,7 +3,6 @@ package io.github.peterzzshi.bridge.functions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.peterzzshi.bridge.model.TransferVolumeAccumulator;
-import io.github.peterzzshi.bridge.model.TriState;
 import io.github.peterzzshi.bridge.schema.event.BridgeProtocol;
 import io.github.peterzzshi.bridge.schema.event.BridgeTransferEvent;
 import io.github.peterzzshi.bridge.schema.event.TransferDirection;
@@ -83,17 +82,16 @@ class TransferVolumeAggregateFunctionTest {
   }
 
   @Test
-  void mergeDefersUndefinedToken1SymbolToOtherAccumulator() {
+  void mergeDefersUndefinedTokenSymbolToOtherAccumulator() {
     final TransferVolumeAccumulator a = this.function.createAccumulator();
     final TransferVolumeAccumulator b = this.function.createAccumulator();
 
-    a.token1Symbol = TriState.undefined();
     this.function.add(
         TransferVolumeAggregateFunctionTest.unlockEvent("0x123", "ethereum", "100", "WETH"), b);
 
     final TransferVolumeAccumulator merged = this.function.merge(a, b);
 
-    assertThat(merged.token1Symbol.get()).isEqualTo("WETH");
+    assertThat(merged.tokenSymbol.get()).isEqualTo("WETH");
   }
 
   @Test
@@ -125,31 +123,31 @@ class TransferVolumeAggregateFunctionTest {
   }
 
   @Test
-  void firstLockCapturesToken0Symbol() {
+  void firstLockCapturesTokenSymbol() {
     final TransferVolumeAccumulator acc = this.function.createAccumulator();
 
     this.function.add(
         TransferVolumeAggregateFunctionTest.lockEvent("0x123", "ethereum", "100", "USDC"), acc);
 
-    assertThat(acc.token0Symbol.isDefined()).isTrue();
-    assertThat(acc.token0Symbol.get()).isEqualTo("USDC");
-    assertThat(acc.token1Symbol.isUndefined()).isTrue();
+    assertThat(acc.tokenSymbol.isDefined()).isTrue();
+    assertThat(acc.tokenSymbol.get()).isEqualTo("USDC");
+    assertThat(acc.token).isEqualTo("0xtoken");
   }
 
   @Test
-  void firstUnlockCapturesToken1Symbol() {
+  void firstUnlockCapturesTokenSymbol() {
     final TransferVolumeAccumulator acc = this.function.createAccumulator();
 
     this.function.add(
         TransferVolumeAggregateFunctionTest.unlockEvent("0x123", "ethereum", "200", "WETH"), acc);
 
-    assertThat(acc.token1Symbol.isDefined()).isTrue();
-    assertThat(acc.token1Symbol.get()).isEqualTo("WETH");
-    assertThat(acc.token0Symbol.isUndefined()).isTrue();
+    assertThat(acc.tokenSymbol.isDefined()).isTrue();
+    assertThat(acc.tokenSymbol.get()).isEqualTo("WETH");
+    assertThat(acc.token).isEqualTo("0xtoken");
   }
 
   @Test
-  void subsequentLocksDoNotOverwriteToken0Symbol() {
+  void subsequentLocksDoNotOverwriteTokenSymbol() {
     final TransferVolumeAccumulator acc = this.function.createAccumulator();
 
     this.function.add(
@@ -157,12 +155,12 @@ class TransferVolumeAggregateFunctionTest {
     this.function.add(
         TransferVolumeAggregateFunctionTest.lockEvent("0x123", "ethereum", "200", "DAI"), acc);
 
-    assertThat(acc.token0Symbol.get()).isEqualTo("USDC");
+    assertThat(acc.tokenSymbol.get()).isEqualTo("USDC");
     assertThat(acc.lockCount).isEqualTo(2);
   }
 
   @Test
-  void subsequentUnlocksDoNotOverwriteToken1Symbol() {
+  void subsequentUnlocksDoNotOverwriteTokenSymbol() {
     final TransferVolumeAccumulator acc = this.function.createAccumulator();
 
     this.function.add(
@@ -170,7 +168,7 @@ class TransferVolumeAggregateFunctionTest {
     this.function.add(
         TransferVolumeAggregateFunctionTest.unlockEvent("0x123", "ethereum", "200", "WBTC"), acc);
 
-    assertThat(acc.token1Symbol.get()).isEqualTo("WETH");
+    assertThat(acc.tokenSymbol.get()).isEqualTo("WETH");
     assertThat(acc.unlockCount).isEqualTo(2);
   }
 
@@ -182,7 +180,7 @@ class TransferVolumeAggregateFunctionTest {
 
     this.function.add(lockWithNull, acc);
 
-    assertThat(acc.token0Symbol.isNull()).isTrue();
+    assertThat(acc.tokenSymbol.isNull()).isTrue();
   }
 
   @Test
@@ -228,8 +226,7 @@ class TransferVolumeAggregateFunctionTest {
     assertThat(acc.unlockCount).isEqualTo(1);
     assertThat(acc.totalLockAmount).isEqualTo(new BigInteger("300"));
     assertThat(acc.totalUnlockAmount).isEqualTo(new BigInteger("50"));
-    assertThat(acc.token0Symbol.get()).isEqualTo("USDC");
-    assertThat(acc.token1Symbol.get()).isEqualTo("WETH");
+    assertThat(acc.tokenSymbol.get()).isEqualTo("USDC");
   }
 
   @Test
@@ -267,7 +264,7 @@ class TransferVolumeAggregateFunctionTest {
   }
 
   @Test
-  void mergePreservesDefinedToken0Symbol() {
+  void mergePreservesDefinedTokenSymbol() {
     final TransferVolumeAccumulator a = this.function.createAccumulator();
     final TransferVolumeAccumulator b = this.function.createAccumulator();
 
@@ -278,36 +275,20 @@ class TransferVolumeAggregateFunctionTest {
 
     final TransferVolumeAccumulator merged = this.function.merge(a, b);
 
-    assertThat(merged.token0Symbol.get()).isEqualTo("USDC");
+    assertThat(merged.tokenSymbol.get()).isEqualTo("USDC");
   }
 
   @Test
-  void mergeDefersUndefinedToken0SymbolToOtherAccumulator() {
+  void mergeDefersUndefinedTokenSymbolFromFirstToSecond() {
     final TransferVolumeAccumulator a = this.function.createAccumulator();
     final TransferVolumeAccumulator b = this.function.createAccumulator();
 
-    a.token0Symbol = TriState.undefined();
     this.function.add(
         TransferVolumeAggregateFunctionTest.lockEvent("0x123", "ethereum", "100", "USDC"), b);
 
     final TransferVolumeAccumulator merged = this.function.merge(a, b);
 
-    assertThat(merged.token0Symbol.get()).isEqualTo("USDC");
-  }
-
-  @Test
-  void mergePreservesDefinedToken1Symbol() {
-    final TransferVolumeAccumulator a = this.function.createAccumulator();
-    final TransferVolumeAccumulator b = this.function.createAccumulator();
-
-    this.function.add(
-        TransferVolumeAggregateFunctionTest.unlockEvent("0x123", "ethereum", "100", "WETH"), a);
-    this.function.add(
-        TransferVolumeAggregateFunctionTest.lockEvent("0x123", "ethereum", "50", "USDC"), b);
-
-    final TransferVolumeAccumulator merged = this.function.merge(a, b);
-
-    assertThat(merged.token1Symbol.get()).isEqualTo("WETH");
+    assertThat(merged.tokenSymbol.get()).isEqualTo("USDC");
   }
 
   @Property

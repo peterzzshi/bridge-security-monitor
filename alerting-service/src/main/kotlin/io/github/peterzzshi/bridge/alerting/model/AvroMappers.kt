@@ -22,8 +22,8 @@ fun AvroTransferVolumeAlert.toKotlinAlert(): TransferVolumeAlert =
         unlockCount = this.unlockCount,
         totalLockAmount = BigInteger(this.totalLockAmount.toString()),
         totalUnlockAmount = BigInteger(this.totalUnlockAmount.toString()),
-        token0Symbol = this.token0Symbol,
-        token1Symbol = this.token1Symbol,
+        token = this.token?.toString(),
+        tokenSymbol = this.tokenSymbol?.toString(),
     )
 
 fun AvroSupplyTrackingAlert.toKotlinAlert(): SupplyTrackingAlert =
@@ -40,7 +40,8 @@ fun AvroSupplyTrackingAlert.toKotlinAlert(): SupplyTrackingAlert =
         totalMinted = BigInteger(this.totalMinted.toString()),
         totalBurned = BigInteger(this.totalBurned.toString()),
         netMinted = BigInteger(this.netMinted.toString()),
-        tokenSymbol = this.tokenSymbol,
+        wrappedToken = this.wrappedToken?.toString(),
+        tokenSymbol = this.tokenSymbol?.toString(),
     )
 
 fun AvroCrossChainFlowAlert.toKotlinAlert(): CrossChainFlowAlert =
@@ -55,6 +56,8 @@ fun AvroCrossChainFlowAlert.toKotlinAlert(): CrossChainFlowAlert =
         totalOutflow = BigInteger(this.totalOutflow.toString()),
         netFlow = BigInteger(this.netFlow.toString()),
         imbalanceRatio = this.imbalanceRatio,
+        token = this.token?.toString(),
+        tokenSymbol = this.tokenSymbol?.toString(),
     )
 
 fun AvroExploitDetectionAlert.toKotlinAlert(): ExploitDetectionAlert =
@@ -66,10 +69,13 @@ fun AvroExploitDetectionAlert.toKotlinAlert(): ExploitDetectionAlert =
         windowEnd = this.windowEnd,
         severity = Severity.valueOf(this.severity.name),
         alertType = this.alertType.toString(),
-        suspiciousPatterns = this.suspiciousPatterns.map { SuspiciousPattern.valueOf(it.name) },
+        token = this.token?.toString(),
+        suspiciousPatterns =
+            this.suspiciousPatterns.mapNotNull { pattern ->
+                runCatching { SuspiciousPattern.valueOf(pattern.name) }.getOrNull()
+            },
         largestSingleTransfer = BigInteger(this.largestSingleTransfer.toString()),
         rapidTransferCount = this.rapidTransferCount,
-        supplyMismatchDetected = this.supplyMismatchDetected,
         totalLocked = BigInteger(this.totalLocked.toString()),
         totalUnlocked = BigInteger(this.totalUnlocked.toString()),
         totalMinted = BigInteger(this.totalMinted.toString()),
@@ -110,7 +116,8 @@ fun AvroUnusualSizeAlert.toKotlinAlert(): UnusualSizeAlert =
     UnusualSizeAlert(
         bridgeAddress = this.bridgeAddress.toString(),
         chain = this.chain.toString(),
-        tokenSymbol = this.tokenSymbol,
+        token = this.token?.toString(),
+        tokenSymbol = this.tokenSymbol?.toString(),
         windowStart = this.windowStart,
         windowEnd = this.windowEnd,
         severity = Severity.valueOf(this.severity.name),

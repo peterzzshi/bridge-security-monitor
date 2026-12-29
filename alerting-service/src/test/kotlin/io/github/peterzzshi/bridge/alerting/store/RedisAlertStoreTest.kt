@@ -1,6 +1,7 @@
 package io.github.peterzzshi.bridge.alerting.store
 
 import io.github.peterzzshi.bridge.alerting.model.Alert
+import io.github.peterzzshi.bridge.alerting.model.AlertDelivery
 import io.github.peterzzshi.bridge.alerting.model.BridgeProtocol
 import io.github.peterzzshi.bridge.alerting.model.CrossChainCorrelationAlert
 import io.github.peterzzshi.bridge.alerting.model.CrossChainFlowAlert
@@ -12,6 +13,7 @@ import io.github.peterzzshi.bridge.alerting.model.TransferVolumeAlert
 import io.github.peterzzshi.bridge.alerting.model.UnusualSizeAlert
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -109,8 +111,8 @@ class RedisAlertStoreTest {
             unlockCount = 3,
             totalLockAmount = BigInteger.valueOf(1000000),
             totalUnlockAmount = BigInteger.valueOf(500000),
-            token0Symbol = "USDC",
-            token1Symbol = "WETH"
+            token = null,
+            tokenSymbol = "USDC"
         )
 
     private fun createSupplyTrackingAlert() =
@@ -126,8 +128,45 @@ class RedisAlertStoreTest {
             totalMinted = BigInteger.valueOf(2000000),
             totalBurned = BigInteger.valueOf(1800000),
             netMinted = BigInteger.valueOf(200000),
+            wrappedToken = null,
             tokenSymbol = "USDT"
         )
+
+    @Test
+    fun `storeIfNew stores fresh alert and invokes callback`() =
+        runBlocking {
+            var callbackAlert: Alert? = null
+            val alert = createTransferVolumeAlert()
+            val delivery = store.storeIfNew(alert) { callbackAlert = it }
+
+            assertInstanceOf(AlertDelivery.Fresh::class.java, delivery)
+            assertEquals(alert, callbackAlert)
+            assertEquals(1, store.getRecentAlerts("0xBridge123", "ethereum", 10).size)
+        }
+
+    @Test
+    fun `storeIfNew returns Replay and skips callback for duplicate`() =
+        runBlocking {
+            val alert = createTransferVolumeAlert()
+            store.storeIfNew(alert) {}
+            var callbackInvoked = false
+            val delivery = store.storeIfNew(alert) { callbackInvoked = true }
+
+            assertInstanceOf(AlertDelivery.Replay::class.java, delivery)
+            assertEquals(false, callbackInvoked)
+        }
+
+    @Test
+    fun `storeIfNew uses token in identity so same window different tokens both store`() =
+        runBlocking {
+            val usdc = createTransferVolumeAlert().copy(token = "0xUSDC", tokenSymbol = "USDC")
+            val weth = createTransferVolumeAlert().copy(token = "0xWETH", tokenSymbol = "WETH")
+            store.storeIfNew(usdc) {}
+            val delivery = store.storeIfNew(weth) {}
+
+            assertInstanceOf(AlertDelivery.Fresh::class.java, delivery)
+            assertEquals(2, store.getRecentAlerts("0xBridge123", "ethereum", 10).size)
+        }
 
     class MockRedisAlertStore : AlertStore {
         private val storage = mutableMapOf<String, MutableList<Pair<Double, Alert>>>()

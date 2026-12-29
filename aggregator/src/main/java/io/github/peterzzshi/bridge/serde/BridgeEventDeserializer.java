@@ -52,6 +52,7 @@ public class BridgeEventDeserializer<T extends SpecificRecord>
   @Override
   public T deserialize(final byte[] message) {
     if (message == null || message.length == 0) {
+      LOG.warn("Dropping null or empty message declared as {}", this.eventClass.getSimpleName());
       return null;
     }
     try {

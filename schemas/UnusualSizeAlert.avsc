@@ -6,6 +6,7 @@
   "fields": [
     {"name": "bridgeAddress", "type": "string"},
     {"name": "chain", "type": "string", "doc": "CAIP-2 format: eip155:1 or solana:5eykt..."},
+    {"name": "token", "type": ["null", "string"], "default": null, "doc": "Token address or mint this window's statistics track"},
     {"name": "tokenSymbol", "type": ["null", "string"], "default": null},
     {"name": "windowStart", "type": {"type": "long", "logicalType": "timestamp-millis"}},
     {"name": "windowEnd", "type": {"type": "long", "logicalType": "timestamp-millis"}},

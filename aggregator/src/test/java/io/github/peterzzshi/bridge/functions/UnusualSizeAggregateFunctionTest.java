@@ -35,7 +35,7 @@ class UnusualSizeAggregateFunctionTest {
         .setEventTimestamp(1234567890L)
         .setSender("0xsender")
         .setRecipient("0xrecipient")
-        .setToken("0xtoken")
+        .setToken(symbol)
         .build();
   }
 

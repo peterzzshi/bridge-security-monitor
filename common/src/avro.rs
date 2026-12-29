@@ -58,11 +58,25 @@ impl AvroEncoder {
 
         // Serde serializes Decimal as raw bytes, but the schema expects Value::Decimal.
         // Patch the amount field to use the decimal logical type representation.
+        // Also patch sequenceNumber from a bare Option<i64> into the nullable-long union the
+        // schema declares as ["null","long"]: branch 0 = null, branch 1 = long.
         if let Value::Record(ref mut fields) = value {
             if let Some((_, amount_value)) = fields.iter_mut().find(|(k, _)| k == "amount") {
                 if let Value::Bytes(bytes) = amount_value {
                     *amount_value = Value::Decimal(apache_avro::Decimal::new(bytes.clone())?);
                 }
+            }
+            if let Some((_, seq_value)) = fields.iter_mut().find(|(k, _)| k == "sequenceNumber") {
+                *seq_value = match seq_value {
+                    Value::Union(_, inner) => match inner.as_ref() {
+                        Value::Long(v) => Value::Union(1, Box::new(Value::Long(*v))),
+                        Value::Null => Value::Union(0, Box::new(Value::Null)),
+                        _ => Value::Union(0, Box::new(Value::Null)),
+                    },
+                    Value::Long(v) => Value::Union(1, Box::new(Value::Long(*v))),
+                    Value::Null => Value::Union(0, Box::new(Value::Null)),
+                    _ => Value::Union(0, Box::new(Value::Null)),
+                };
             }
         }
 
@@ -143,9 +157,12 @@ mod tests {
             let reader = GenericDatumReader::builder(schema)
                 .build()
                 .expect("create reader");
-            let record = reader
-                .read_value(&mut &bytes[..])
-                .expect("decode datum");
+            let mut cursor = &bytes[..];
+            let record = reader.read_value(&mut cursor).expect("decode datum");
+            assert!(
+                cursor.is_empty(),
+                "trailing bytes after transfer event decode"
+            );
 
             let Value::Record(fields) = record else {
                 panic!("expected a record, got {record:?}");
@@ -178,9 +195,12 @@ mod tests {
         let reader = GenericDatumReader::builder(schema)
             .build()
             .expect("create reader");
-        let record = reader
-            .read_value(&mut &bytes[..])
-            .expect("decode datum");
+        let mut cursor = &bytes[..];
+        let record = reader.read_value(&mut cursor).expect("decode datum");
+        assert!(
+            cursor.is_empty(),
+            "trailing bytes after transfer event decode"
+        );
         let Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");
         };
@@ -224,6 +244,7 @@ mod tests {
             amount: Decimal::new(vec![0, 15, 66, 64]).expect("valid decimal bytes"),
             source_chain: Some("eip155:1".into()),
             message_hash: None,
+            sequence_number: Some(99i64),
         });
 
         let bytes = encoder.encode(&event).expect("encode");
@@ -231,9 +252,12 @@ mod tests {
         let reader = GenericDatumReader::builder(schema)
             .build()
             .expect("create reader");
-        let record = reader
-            .read_value(&mut &bytes[..])
-            .expect("decode datum");
+        let mut cursor = &bytes[..];
+        let record = reader.read_value(&mut cursor).expect("decode datum");
+        assert!(
+            cursor.is_empty(),
+            "trailing bytes after supply event decode"
+        );
 
         let apache_avro::types::Value::Record(fields) = record else {
             panic!("expected a record, got {record:?}");
@@ -246,6 +270,17 @@ mod tests {
         {
             Value::Enum(_, symbol) => assert_eq!(symbol, "mint"),
             other => panic!("expected operation to be an enum, got {other:?}"),
+        }
+        match fields
+            .iter()
+            .find(|(key, _)| key == "sequenceNumber")
+            .map(|(_, value)| value.clone())
+            .expect("sequenceNumber field")
+        {
+            Value::Union(1, inner) => {
+                assert_eq!(*inner, Value::Long(99), "sequenceNumber round-trip value");
+            }
+            other => panic!("expected sequenceNumber to be Union(1, Long(99)), got {other:?}"),
         }
     }
 }

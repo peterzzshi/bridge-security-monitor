@@ -38,6 +38,7 @@ public class SupplyTrackingAlertMapper implements MapFunction<SupplyTrackingAccu
         .setTotalMinted(new BigDecimal(acc.totalMinted))
         .setTotalBurned(new BigDecimal(acc.totalBurned))
         .setNetMinted(new BigDecimal(acc.netMinted))
+        .setWrappedToken(acc.token)
         .setTokenSymbol(acc.tokenSymbol.toNullable())
         .build();
   }

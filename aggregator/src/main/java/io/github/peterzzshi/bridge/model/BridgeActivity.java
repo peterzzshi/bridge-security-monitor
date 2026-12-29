@@ -12,5 +12,6 @@ public record BridgeActivity(
     String bridgeAddress,
     String chain,
     String protocol,
+    String token,
     BigInteger amount) {
 }

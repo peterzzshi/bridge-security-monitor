@@ -66,8 +66,8 @@ object CloudEventDeserializer {
             unlockCount = record.field("unlockCount"),
             totalLockAmount = record.field("totalLockAmount"),
             totalUnlockAmount = record.field("totalUnlockAmount"),
-            token0Symbol = record.fieldOrNull("token0Symbol"),
-            token1Symbol = record.fieldOrNull("token1Symbol")
+            token = record.fieldOrNull("token"),
+            tokenSymbol = record.fieldOrNull("tokenSymbol")
         )
     }
 
@@ -89,6 +89,7 @@ object CloudEventDeserializer {
             totalMinted = record.field("totalMinted"),
             totalBurned = record.field("totalBurned"),
             netMinted = record.field("netMinted"),
+            wrappedToken = record.fieldOrNull("wrappedToken"),
             tokenSymbol = record.fieldOrNull("tokenSymbol")
         )
     }
@@ -108,7 +109,9 @@ object CloudEventDeserializer {
             totalInflow = record.field("totalInflow"),
             totalOutflow = record.field("totalOutflow"),
             netFlow = record.field("netFlow"),
-            imbalanceRatio = record.field("imbalanceRatio")
+            imbalanceRatio = record.field("imbalanceRatio"),
+            token = record.fieldOrNull("token"),
+            tokenSymbol = record.fieldOrNull("tokenSymbol")
         )
     }
 
@@ -120,8 +123,8 @@ object CloudEventDeserializer {
 
         @Suppress("UNCHECKED_CAST")
         val patterns =
-            (record["suspiciousPatterns"] as List<*>).map {
-                SuspiciousPattern.valueOf(it.toString())
+            (record["suspiciousPatterns"] as List<*>).mapNotNull {
+                runCatching { SuspiciousPattern.valueOf(it.toString()) }.getOrNull()
             }
         return ExploitDetectionAlert(
             bridgeAddress = record.field("bridgeAddress"),
@@ -131,10 +134,10 @@ object CloudEventDeserializer {
             windowEnd = Instant.ofEpochMilli(record.field("windowEnd")),
             severity = Severity.valueOf(record.field<String>("severity")),
             alertType = record.field("alertType"),
+            token = record.fieldOrNull("token"),
             suspiciousPatterns = patterns,
             largestSingleTransfer = record.field("largestSingleTransfer"),
             rapidTransferCount = record.field("rapidTransferCount"),
-            supplyMismatchDetected = record.field("supplyMismatchDetected"),
             totalLocked = record.field("totalLocked"),
             totalUnlocked = record.field("totalUnlocked"),
             totalMinted = record.field("totalMinted"),

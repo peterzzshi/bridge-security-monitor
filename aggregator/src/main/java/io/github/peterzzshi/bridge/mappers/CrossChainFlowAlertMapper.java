@@ -36,6 +36,8 @@ public class CrossChainFlowAlertMapper implements MapFunction<CrossChainFlowAccu
         .setTotalOutflow(new BigDecimal(acc.totalOutflow))
         .setNetFlow(new BigDecimal(acc.netFlow))
         .setImbalanceRatio(acc.imbalanceRatio)
+        .setToken(acc.token)
+        .setTokenSymbol(null)
         .build();
   }
 }

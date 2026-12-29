@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.peterzzshi.bridge.alerting.model.Alert
 import io.github.peterzzshi.bridge.alerting.model.AlertDelivery
 import io.github.peterzzshi.bridge.alerting.model.AlertIdentity
-import io.github.peterzzshi.bridge.alerting.model.classifyDelivery
 import io.github.peterzzshi.bridge.alerting.model.identity
 import io.github.peterzzshi.bridge.alerting.model.toKotlinAlert
 import io.github.peterzzshi.bridge.alerting.store.AlertStore
@@ -66,16 +65,9 @@ class AlertConsumer(
     ) {
         val cloudEvent = mapper.readValue(body, CloudEventWrapper::class.java)
         val alert = toAlert(deserialize(cloudEvent, clazz))
-        when (val delivery = classifyDelivery(store.alertsAt(alert), alert)) {
-            is AlertDelivery.Fresh -> {
-                store.storeAlert(delivery.alert)
-                broadcaster.broadcast(delivery.alert)
-                logger.info("Delivered ${describe(delivery.alert.identity)}")
-            }
-
-            is AlertDelivery.Replay -> {
-                logger.info("Dropped replayed ${describe(delivery.alert.identity)}")
-            }
+        when (val delivery = store.storeIfNew(alert) { broadcaster.broadcast(it) }) {
+            is AlertDelivery.Fresh -> logger.info("Delivered ${describe(delivery.alert.identity)}")
+            is AlertDelivery.Replay -> logger.info("Dropped replayed ${describe(delivery.alert.identity)}")
         }
     }
 
